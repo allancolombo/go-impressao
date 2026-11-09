@@ -129,13 +129,41 @@ O payload da conferência aceita o objeto opcional `cupom`. Ele é impresso no f
 |---|---|---|
 | `titulo` | não | Negrito, altura dupla, em maiúsculas |
 | `descricao` | não | Negrito, logo abaixo do título |
-| `codigo` | **sim** | "Use o codigo no site[ `site`]:" e o código em negrito, tamanho duplo |
+| `codigo` | **sim** | "Use o codigo no site[ `site`]:" e o código em negrito: tamanho duplo quando cabe na linha, senão só altura dupla (não quebra no meio) |
 | `site` | não | Entra na frase acima do código |
-| `qrcode` | não | "Aponte a camera para o QR Code:" + QR Code com o link |
-| `validade` | não | "Oferta valida no seu proximo pedido / ate DD/MM/AAAA" (aceita `dd/mm/aaaa` ou `aaaa-mm-dd`) |
+| `qrcode` | não | "Aponte a camera para o QR Code:" (em 56/58mm, uma frase mais curta) + QR Code com o link |
+| `validade` | não | "Oferta valida no seu proximo pedido / ate DD/MM/AAAA" (em 56/58mm, "Valida no proximo pedido"); aceita `dd/mm/aaaa` ou `aaaa-mm-dd` |
 | `mensagem` | não | Mensagem personalizada em negrito, no fim do cupom (aceita `\n`) |
 
 A linha "Confira as regras no site." é sempre impressa. Na pré-visualização em texto, o QR Code aparece como o link.
+
+### Cupom junto ou separado
+
+Na tela de configuração (card **Conferência**), o campo **Cupom de desconto** define onde o cupom sai (`cupom_separado` em `config.json`):
+
+- **Junto da conferência** (padrão): o cupom sai no fim da conferência, em cada via.
+- **Separado (ticket próprio)**: as vias da conferência saem sem o cupom e, depois delas, sai um ticket só do cupom, com o cabeçalho da empresa e corte próprio. Esse ticket sai uma vez, independente de `vias`.
+
+## Cupons avulsos (POST /impressao/cupons)
+
+Imprime cupons em quantidade (tela de cupons do sistema, via servidor Delphi). Cada cupom sai `quantidade` vezes; cada cópia é um ticket próprio (cabeçalho da empresa + quadro do cupom + corte). Usa as colunas e a fonte da conferência da impressora, então em 56mm e em 80mm sai igual ao cupom da comanda. Limite de 200 tickets por chamada.
+
+```json
+{
+  "driver": "CAIXA (Windows)",
+  "modelo": "56mm",
+  "imprimir_agora": true,
+  "quantidade": 10,
+  "usuario": "Carlos",
+  "cupons": [
+    { "titulo": "10% OFF", "descricao": "no seu próximo pedido", "codigo": "BEMVINDO",
+      "site": "hamburgueria.goopedir.com", "qrcode": "https://hamburgueria.goopedir.com/cupom/BEMVINDO",
+      "validade": "2026-11-30" }
+  ]
+}
+```
+
+Resposta: `{ "status": "ok", "impressos": 10, "impresso_em": "..." }`. Os campos de cada cupom são os da tabela acima. A impressão fica no histórico com canal `cupom`.
 
 ## Layout (80mm)
 

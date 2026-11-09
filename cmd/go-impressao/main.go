@@ -46,7 +46,7 @@ func main() {
 
 	cfgManager := config.NewManager(logger)
 	cfgManager.Init(context.Background())
-	baseURL, hasBaseURL := cfgManager.GetBaseURL()
+	_, hasBaseURL := cfgManager.GetBaseURL()
 	go func() {
 		ticker := time.NewTicker(30 * time.Second)
 		defer ticker.Stop()
@@ -119,9 +119,42 @@ func main() {
 		}
 	}()
 
-	if hasBaseURL && appURL != "" {
+	if appURL != "" {
 		go func() {
-			notifyConfigGO(logger, cfgManager, baseURL, appURL)
+			// Roda mesmo sem URL na inicializacao: ela pode ser informada depois
+			// na tela /config, e o registro vai na proxima volta.
+			telaAberta := false
+			registrar := func() {
+				currentBaseURL, ok := cfgManager.GetBaseURL()
+				if !ok {
+					return
+				}
+				if _, ok := cfgManager.GetTenantID(); !ok {
+					// PC novo: sem empresa o servidor responde 401 ao registro.
+					// Com uma empresa so, escolhe sozinho (igual a tela /config).
+					list, err := cfgManager.FetchTenants(ctx)
+					if err != nil {
+						logger.Printf("config: sem empresa e falha ao listar empresas: %v", err)
+						return
+					}
+					if len(list) != 1 {
+						if !telaAberta && hasBaseURL {
+							telaAberta = true
+							logger.Printf("config: %d empresas no servidor, escolha na tela de configuracao", len(list))
+							go openBrowser(logger, appURL+"/config")
+						}
+						return
+					}
+					if err := cfgManager.SetTenantID(list[0].TenantID); err != nil {
+						logger.Printf("config: falha ao salvar empresa: %v", err)
+						return
+					}
+					logger.Printf("config: empresa escolhida automaticamente: %s", list[0].Nome)
+				}
+				notifyConfigGO(logger, cfgManager, currentBaseURL, appURL)
+			}
+
+			registrar()
 			ticker := time.NewTicker(30 * time.Second)
 			defer ticker.Stop()
 			for {
@@ -129,10 +162,7 @@ func main() {
 				case <-ctx.Done():
 					return
 				case <-ticker.C:
-					currentBaseURL, ok := cfgManager.GetBaseURL()
-					if ok {
-						notifyConfigGO(logger, cfgManager, currentBaseURL, appURL)
-					}
+					registrar()
 				}
 			}
 		}()

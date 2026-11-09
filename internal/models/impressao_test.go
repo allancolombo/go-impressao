@@ -118,3 +118,21 @@ func TestCaixaFechamentoRequestUnmarshal_QuantidadeFracionada(t *testing.T) {
 		t.Fatalf("quantidade fracionada do produto inesperada: %v", got)
 	}
 }
+
+func TestCuponsRequest_Validate(t *testing.T) {
+	r := CuponsRequest{Driver: "CAIXA", Modelo: "56MM", Cupons: []ConferenciaCupom{{Codigo: " uucg "}}}
+	r.Normalize()
+	if err := r.Validate(); err != nil {
+		t.Fatalf("esperava válido, got %v", err)
+	}
+	if r.Quantidade != 1 || r.Modelo != "56mm" || r.Cupons[0].Codigo != "uucg" {
+		t.Fatalf("normalize inesperado: %+v", r)
+	}
+	r.Quantidade = MaxCuponsLote + 1
+	if err := r.Validate(); err == nil {
+		t.Fatalf("esperava erro acima do limite do lote")
+	}
+	if err := (CuponsRequest{Driver: "CAIXA", Modelo: "80mm", Quantidade: 1, Cupons: []ConferenciaCupom{{}}}).Validate(); err == nil {
+		t.Fatalf("esperava erro sem código")
+	}
+}

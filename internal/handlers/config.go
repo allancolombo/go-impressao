@@ -259,6 +259,7 @@ func (h *ConfigHandler) handleSaveConferencia(w http.ResponseWriter, r *http.Req
 		Delimitador   string `json:"delimitador"`
 		MensagemFinal string `json:"mensagem_final"`
 		Vias          int    `json:"vias"`
+		CupomSeparado bool   `json:"cupom_separado"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "JSON inválido: verifique a sintaxe")
@@ -270,6 +271,7 @@ func (h *ConfigHandler) handleSaveConferencia(w http.ResponseWriter, r *http.Req
 		Delimitador:   strings.TrimSpace(req.Delimitador),
 		MensagemFinal: strings.TrimSpace(req.MensagemFinal),
 		Vias:          req.Vias,
+		CupomSeparado: req.CupomSeparado,
 	}
 	if err := h.cfg.SetConferenciaConfig(cfg); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "erro": err.Error()})
@@ -734,6 +736,12 @@ func renderConfigHTML(baseURL string) string {
       <label style="width:180px">Vias
         <input id="cVias" type="number" min="1" step="1" value="1" />
       </label>
+      <label style="width:280px">Cupom de desconto
+        <select id="cCupom">
+          <option value="junto">Junto da confer&ecirc;ncia</option>
+          <option value="separado">Separado (ticket pr&oacute;prio)</option>
+        </select>
+      </label>
     </div>
     <div class="row">
       <label style="width:100%">Mensagem final
@@ -984,6 +992,7 @@ async function loadSettings() {
   document.getElementById("cDelimitador").value = (conferencia.delimitador ?? "-").slice(0, 1);
   document.getElementById("cVias").value = String(conferencia.vias ?? 1);
   document.getElementById("cMensagem").value = conferencia.mensagem_final || "";
+  document.getElementById("cCupom").value = conferencia.cupom_separado ? "separado" : "junto";
 
   await loadDrivers();
   await loadTenants();
@@ -1052,14 +1061,16 @@ document.getElementById("btnSalvarConferencia").addEventListener("click", async 
   const delimitador = document.getElementById("cDelimitador").value.trim().slice(0, 1);
   const vias = Number(document.getElementById("cVias").value || "1");
   const mensagemFinal = document.getElementById("cMensagem").value.trim();
+  const cupomSeparado = document.getElementById("cCupom").value === "separado";
 
   try {
-    const data = await postJson("/config/conferencia", { fonte: fonte, delimitador: delimitador, vias: vias, mensagem_final: mensagemFinal });
+    const data = await postJson("/config/conferencia", { fonte: fonte, delimitador: delimitador, vias: vias, mensagem_final: mensagemFinal, cupom_separado: cupomSeparado });
     const conferencia = data.conferencia || {};
     document.getElementById("cFonte").value = conferencia.fonte || "normal";
     document.getElementById("cDelimitador").value = (conferencia.delimitador ?? "-").slice(0, 1);
     document.getElementById("cVias").value = String(conferencia.vias ?? 1);
     document.getElementById("cMensagem").value = conferencia.mensagem_final || "";
+    document.getElementById("cCupom").value = conferencia.cupom_separado ? "separado" : "junto";
     setMsgEl("msgConferencia", "ConfiguraÃ§Ã£o da conferÃªncia salva com sucesso.", "ok");
     setMsgEl("msgConferencia", "Configuração da conferência salva com sucesso.", "ok");
   } catch (e) {

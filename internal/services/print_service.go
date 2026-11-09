@@ -230,6 +230,19 @@ func (s *PrintService) PrintSangria(ctx context.Context, req models.SangriaReque
 	return tester.PrintSangria(ctx, req)
 }
 
+func (s *PrintService) PrintCupons(ctx context.Context, req models.CuponsRequest) error {
+	tester, ok := s.printer.(interface {
+		PrintCupons(ctx context.Context, req models.CuponsRequest) error
+	})
+	if !ok {
+		return errors.New("impressão de cupons não suportada")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return tester.PrintCupons(ctx, req)
+}
+
 func (s *PrintService) PrintCaixaFechamento(ctx context.Context, req models.CaixaFechamentoRequest) error {
 	tester, ok := s.printer.(interface {
 		PrintCaixaFechamento(ctx context.Context, req models.CaixaFechamentoRequest) error

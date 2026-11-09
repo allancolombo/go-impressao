@@ -75,6 +75,7 @@ type ConferenciaConfig struct {
 	Delimitador   string `json:"delimitador,omitempty"`
 	MensagemFinal string `json:"mensagem_final,omitempty"`
 	Vias          int    `json:"vias,omitempty"`
+	CupomSeparado bool   `json:"cupom_separado,omitempty"` // imprime o cupom de desconto em um ticket próprio, depois da conferência
 }
 
 type FlexString string
@@ -707,6 +708,11 @@ func (m *Manager) TestBaseURL(ctx context.Context, baseURL string) error {
 		return fmt.Errorf("erro ao criar requisição de teste: %w", err)
 	}
 	m.ApplyTenantHeader(req)
+	// PC novo ainda sem empresa escolhida: sem tenant-id o servidor responde
+	// 401 "TenantId nao informado". "find" e o mesmo valor que o /tenant usa.
+	if req.Header.Get("tenant-id") == "" {
+		req.Header.Set("tenant-id", "find")
+	}
 
 	client := &http.Client{Timeout: 8 * time.Second}
 	resp, err := client.Do(req)
@@ -763,6 +769,8 @@ func TestBaseURL(ctx context.Context, baseURL string) error {
 	if err != nil {
 		return fmt.Errorf("erro ao criar requisição de teste: %w", err)
 	}
+	// Sem tenant-id o servidor responde 401 (ver Manager.TestBaseURL)
+	req.Header.Set("tenant-id", "find")
 
 	client := &http.Client{Timeout: 8 * time.Second}
 	resp, err := client.Do(req)

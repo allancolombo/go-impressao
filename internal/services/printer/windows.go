@@ -261,10 +261,7 @@ func (p *WindowsPrinter) PrintConferencia(ctx context.Context, req models.Confer
 	if p.cfg != nil {
 		conferenciaCfg = p.cfg.GetConferenciaConfig()
 	}
-	textFallback := buildFallbackConferenciaText(req, empresaCfg, printedAt, cols, conferenciaCfg)
-	payload := buildEscPOSConferencia(req, empresaCfg, printedAt, hasMargins, margins, maxWidthDots, maxCols, cols, conferenciaCfg)
-	textFallback = duplicateConferenciaText(textFallback, conferenciaCfg.Vias)
-	payload = duplicateConferenciaPayload(payload, conferenciaCfg.Vias)
+	payload, textFallback := buildConferenciaJob(req, empresaCfg, printedAt, hasMargins, margins, maxWidthDots, maxCols, cols, conferenciaCfg)
 
 	if err := ctx.Err(); err != nil {
 		return err
@@ -298,6 +295,26 @@ func (p *WindowsPrinter) PrintConferencia(ctx context.Context, req models.Confer
 		return fmt.Errorf("falha ao enviar para impressão: %w", err)
 	}
 	return nil
+}
+
+// buildConferenciaJob monta tudo que vai para a impressora: as vias da conferência e,
+// com "cupom_separado" ligado, o cupom de desconto em um ticket próprio no fim (uma vez só).
+func buildConferenciaJob(req models.ConferenciaRequest, empresaCfg config.EmpresaParametros, printedAt time.Time, hasMargins bool, margins config.PrinterMargins, maxWidthDots int, maxCols int, cols int, conferenciaCfg config.ConferenciaConfig) ([]byte, string) {
+	cupom := req.Cupom
+	if conferenciaCfg.CupomSeparado {
+		req.Cupom = nil
+	}
+
+	textFallback := buildFallbackConferenciaText(req, empresaCfg, printedAt, cols, conferenciaCfg)
+	payload := buildEscPOSConferencia(req, empresaCfg, printedAt, hasMargins, margins, maxWidthDots, maxCols, cols, conferenciaCfg)
+	textFallback = duplicateConferenciaText(textFallback, conferenciaCfg.Vias)
+	payload = duplicateConferenciaPayload(payload, conferenciaCfg.Vias)
+
+	if conferenciaCfg.CupomSeparado && cupom.Ativo() {
+		payload = append(payload, buildEscPOSCupomTicket(cupom, empresaCfg, hasMargins, margins, maxWidthDots, cols, conferenciaCfg)...)
+		textFallback += buildFallbackCupomTicket(cupom, empresaCfg, cols)
+	}
+	return payload, textFallback
 }
 
 func duplicateConferenciaPayload(payload []byte, vias int) []byte {
@@ -418,6 +435,85 @@ func (p *WindowsPrinter) PrintSangria(ctx context.Context, req models.SangriaReq
 	)
 
 	p.logger.Printf("impressão: sangria fallback Out-Printer impressora_windows=%q arquivo=%q", printerName, tmpPath)
+	if _, err := runPowerShell(ctx, script); err != nil {
+		return fmt.Errorf("falha ao enviar para impressão: %w", err)
+	}
+	return nil
+}
+
+// PrintCupons imprime os cupons avulsos da tela de cupons. Usa as colunas e a fonte da
+// conferência, então sai igual ao cupom da comanda em 56mm e em 80mm.
+func (p *WindowsPrinter) PrintCupons(ctx context.Context, req models.CuponsRequest) error {
+	printerName, err := p.resolvePrinterName(ctx, req.Driver)
+	if err != nil {
+		return err
+	}
+	req.Driver = printerName
+	if p.cfg == nil {
+		return errors.New("configuração não disponível para carregar parâmetros")
+	}
+	empresaCfg, ok := p.cfg.GetEmpresaParametros()
+	if !ok {
+		_, _ = p.cfg.RefreshEmpresaParametros(ctx)
+		empresaCfg, ok = p.cfg.GetEmpresaParametros()
+		if !ok {
+			return errors.New("parâmetros da empresa não carregados (http://localhost:2121/v2/parametros)")
+		}
+	}
+
+	_, workOffline, err := p.getPrinterInfo(ctx, printerName)
+	if err != nil {
+		return err
+	}
+	if workOffline {
+		return fmt.Errorf("a impressora %q está indisponível/offline", printerName)
+	}
+
+	maxWidthDots := 576
+	maxCols := 48
+	if isNarrowModelo(req.Modelo) {
+		maxWidthDots = 384
+		maxCols = 32
+	}
+
+	var margins config.PrinterMargins
+	hasMargins := false
+	if pc, ok := p.cfg.GetPrinterConfig(printerName); ok {
+		margins = pc.Margens
+		hasMargins = true
+	}
+
+	cols := p.conferenciaConfiguredCols(printerName, req.Modelo, maxWidthDots, maxCols)
+	payload, textFallback := buildCuponsLote(req, empresaCfg, hasMargins, margins, maxWidthDots, cols, p.cfg.GetConferenciaConfig())
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	p.logger.Printf("impressão: cupons impressora_windows=%q modelo=%q cupons=%d quantidade=%d modo=raw_escpos bytes=%d", printerName, req.Modelo, len(req.Cupons), req.Quantidade, len(payload))
+	if err := printRAW(printerName, payload); err == nil {
+		return nil
+	}
+
+	tmp, err := os.CreateTemp("", "cupons-*.txt")
+	if err != nil {
+		return fmt.Errorf("erro ao criar arquivo temporário: %w", err)
+	}
+	tmpPath := tmp.Name()
+	_ = tmp.Close()
+	defer func() { _ = os.Remove(tmpPath) }()
+
+	if err := os.WriteFile(tmpPath, []byte(textFallback), 0o600); err != nil {
+		return fmt.Errorf("erro ao gravar arquivo temporário: %w", err)
+	}
+
+	script := fmt.Sprintf(
+		"Get-Content -LiteralPath '%s' -Raw -Encoding UTF8 | Out-Printer -Name '%s'",
+		escapePSSingleQuoted(tmpPath),
+		escapePSSingleQuoted(printerName),
+	)
+
+	p.logger.Printf("impressão: cupons fallback Out-Printer impressora_windows=%q arquivo=%q", printerName, tmpPath)
 	if _, err := runPowerShell(ctx, script); err != nil {
 		return fmt.Errorf("falha ao enviar para impressão: %w", err)
 	}
@@ -1273,8 +1369,10 @@ func buildFallbackCaixaFechamentoText(req models.CaixaFechamentoRequest, empresa
 		return float64(comp[i].Valor) > float64(comp[j].Valor)
 	})
 	computadoOrder := make([]string, 0, len(comp))
-	b.WriteString(centerASCII("COMPUTADO", cols))
-	b.WriteString("\n")
+	if !req.FechamentoCego {
+		b.WriteString(centerASCII("COMPUTADO", cols))
+		b.WriteString("\n")
+	}
 	totalComp := 0.0
 	for _, it := range comp {
 		desc := strings.ToUpper(sanitizeOneLineASCII(it.Descricao))
@@ -1282,13 +1380,18 @@ func buildFallbackCaixaFechamentoText(req models.CaixaFechamentoRequest, empresa
 			continue
 		}
 		computadoOrder = append(computadoOrder, desc)
+		if req.FechamentoCego {
+			continue
+		}
 		val := float64(it.Valor)
 		totalComp += val
 		b.WriteString(leftRightASCII(desc, fmtMoney(val), cols))
 		b.WriteString("\n")
 	}
-	b.WriteString(leftRightASCII("Total", fmtMoney(totalComp), cols))
-	b.WriteString("\n\n")
+	if !req.FechamentoCego {
+		b.WriteString(leftRightASCII("Total", fmtMoney(totalComp), cols))
+		b.WriteString("\n\n")
+	}
 
 	inf := append([]models.CaixaLancadoItem(nil), req.Lancado...)
 	orderIndex := make(map[string]int, len(computadoOrder))
@@ -1841,12 +1944,14 @@ func buildEscPOSCaixaFechamento(req models.CaixaFechamentoRequest, empresaCfg co
 		return float64(comp[i].Valor) > float64(comp[j].Valor)
 	})
 	computadoOrder := make([]string, 0, len(comp))
-	buf = append(buf, 0x1B, 0x61, 0x01)
-	buf = append(buf, 0x1B, 0x45, 0x01)
-	buf = append(buf, encodeCP850(centerASCII("COMPUTADO", cols))...)
-	buf = append(buf, 0x1B, 0x45, 0x00)
-	buf = append(buf, 0x1B, 0x61, 0x00)
-	buf = append(buf, '\n')
+	if !req.FechamentoCego {
+		buf = append(buf, 0x1B, 0x61, 0x01)
+		buf = append(buf, 0x1B, 0x45, 0x01)
+		buf = append(buf, encodeCP850(centerASCII("COMPUTADO", cols))...)
+		buf = append(buf, 0x1B, 0x45, 0x00)
+		buf = append(buf, 0x1B, 0x61, 0x00)
+		buf = append(buf, '\n')
+	}
 	buf = append(buf, 0x1B, 0x61, 0x00)
 	buf = append(buf, 0x1B, 0x45, 0x00)
 	totalComp := 0.0
@@ -1856,13 +1961,18 @@ func buildEscPOSCaixaFechamento(req models.CaixaFechamentoRequest, empresaCfg co
 			continue
 		}
 		computadoOrder = append(computadoOrder, desc)
+		if req.FechamentoCego {
+			continue
+		}
 		val := float64(it.Valor)
 		totalComp += val
 		buf = append(buf, encodeCP850(leftRightASCII(desc, fmtMoney(val), cols))...)
 		buf = append(buf, '\n')
 	}
-	buf = append(buf, encodeCP850(leftRightASCII("TOTAL", fmtMoney(totalComp), cols))...)
-	buf = append(buf, '\n', '\n')
+	if !req.FechamentoCego {
+		buf = append(buf, encodeCP850(leftRightASCII("TOTAL", fmtMoney(totalComp), cols))...)
+		buf = append(buf, '\n', '\n')
+	}
 
 	inf := append([]models.CaixaLancadoItem(nil), req.Lancado...)
 	orderIndex := make(map[string]int, len(computadoOrder))

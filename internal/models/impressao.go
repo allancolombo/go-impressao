@@ -97,6 +97,66 @@ func (c *ConferenciaCupom) Ativo() bool {
 	return c != nil && strings.TrimSpace(c.Codigo) != ""
 }
 
+// MaxCuponsLote limita quantos tickets um pedido de impressão de cupons pode gerar.
+const MaxCuponsLote = 200
+
+// CuponsRequest imprime cupons avulsos (tela de cupons do sistema).
+// Cada cupom sai "quantidade" vezes, cada cópia num ticket próprio com corte.
+type CuponsRequest struct {
+	ImprimirAgora bool               `json:"imprimir_agora"`
+	Driver        string             `json:"driver"`
+	Modelo        string             `json:"modelo"` // "56mm" | "58mm" | "80mm"
+	Quantidade    int                `json:"quantidade"`
+	Usuario       string             `json:"usuario,omitempty"`
+	Cupons        []ConferenciaCupom `json:"cupons"`
+}
+
+func (r *CuponsRequest) Normalize() {
+	r.Driver = strings.TrimSpace(r.Driver)
+	r.Modelo = strings.TrimSpace(strings.ToLower(r.Modelo))
+	r.Usuario = strings.TrimSpace(r.Usuario)
+	if r.Quantidade <= 0 {
+		r.Quantidade = 1
+	}
+	for i := range r.Cupons {
+		c := &r.Cupons[i]
+		c.Titulo = strings.TrimSpace(c.Titulo)
+		c.Descricao = strings.TrimSpace(c.Descricao)
+		c.Codigo = strings.TrimSpace(c.Codigo)
+		c.Site = strings.TrimSpace(c.Site)
+		c.QRCode = strings.TrimSpace(c.QRCode)
+		c.Validade = strings.TrimSpace(c.Validade)
+		c.Mensagem = strings.TrimSpace(c.Mensagem)
+	}
+}
+
+func (r CuponsRequest) Validate() error {
+	var errs []string
+	if len(r.Cupons) == 0 {
+		errs = append(errs, `campo "cupons" deve ter ao menos 1 cupom`)
+	}
+	for i := range r.Cupons {
+		if !r.Cupons[i].Ativo() {
+			errs = append(errs, fmt.Sprintf(`cupons[%d]: campo "codigo" é obrigatório`, i))
+		}
+	}
+	if total := r.Quantidade * len(r.Cupons); total > MaxCuponsLote {
+		errs = append(errs, fmt.Sprintf("no máximo %d cupons por impressão (pedido: %d)", MaxCuponsLote, total))
+	}
+	if r.Driver == "" {
+		errs = append(errs, `campo "driver" é obrigatório`)
+	}
+	if strings.TrimSpace(r.Modelo) == "" {
+		errs = append(errs, `campo "modelo" é obrigatório`)
+	} else if r.Modelo != "56mm" && r.Modelo != "58mm" && r.Modelo != "80mm" {
+		errs = append(errs, `campo "modelo" deve ser "56mm", "58mm" ou "80mm"`)
+	}
+	if len(errs) > 0 {
+		return errors.New(strings.Join(errs, "; "))
+	}
+	return nil
+}
+
 type SangriaRequest struct {
 	Descricao     string  `json:"descricao"`
 	Valor         float64 `json:"valor"`
@@ -111,6 +171,9 @@ type CaixaFechamentoRequest struct {
 	ImprimirAgora bool   `json:"imprimir_agora"`
 	Driver        string `json:"driver"`
 	Modelo        string `json:"modelo"` // "56mm" | "58mm" | "80mm"
+
+	// FechamentoCego oculta a seção COMPUTADO (fechamento às cegas).
+	FechamentoCego bool `json:"fechamento_cego"`
 
 	Computado  []CaixaComputadoItem `json:"-"`
 	Lancado    []CaixaLancadoItem   `json:"lancado"`
