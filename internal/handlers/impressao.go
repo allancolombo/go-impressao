@@ -244,6 +244,7 @@ func (h *ImpressaoHandler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/impressao/conferencia", h.handleConferencia)
 	mux.HandleFunc("/impressao/sangria", h.handleSangria)
 	mux.HandleFunc("/impressao/cupons", h.handleCupons)
+	mux.HandleFunc("/impressao/acesso-garcom", h.handleAcessoGarcom)
 	mux.HandleFunc("/impressao/caixa/fechamento", h.handleCaixaFechamento)
 }
 
@@ -1022,6 +1023,81 @@ func (h *ImpressaoHandler) handleCupons(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":      "ok",
 		"impressos":   total,
+		"impresso_em": time.Now().Format(time.RFC3339),
+	})
+}
+
+// handleAcessoGarcom imprime a comandinha do garçom (POST /impressao/acesso-garcom):
+// nome, QR Code da Wi-Fi e QR Code que abre o sistema já logado.
+func (h *ImpressaoHandler) handleAcessoGarcom(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, "método não permitido")
+		return
+	}
+
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "não foi possível ler o corpo da requisição")
+		return
+	}
+	if len(body) == 0 {
+		writeJSONError(w, http.StatusBadRequest, "corpo da requisição vazio")
+		return
+	}
+
+	var req models.AcessoGarcomRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "JSON inválido: verifique a sintaxe")
+		return
+	}
+	req.Normalize()
+	if err := req.Validate(); err != nil {
+		writeJSONError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+
+	if !req.ImprimirAgora {
+		writeJSON(w, http.StatusOK, map[string]any{"status": "pendente"})
+		return
+	}
+
+	registrar := func(status services.PrintStatus, erro string) {
+		if h.history == nil {
+			return
+		}
+		// O histórico não guarda senha nem o link de login (que leva a senha).
+		_ = h.history.Add(services.HistoryRecord{
+			Status:            status,
+			Erro:              erro,
+			Canal:             "acesso_garcom",
+			Tipo:              "acesso_garcom",
+			Usuario:           req.Operador,
+			ImpressoraWindows: req.Driver,
+			Resumo:            "ACESSO GARÇOM • " + strings.ToUpper(req.Nome),
+			Payload: models.ImpressaoCozinhaRequest{
+				Tipo:       "acesso_garcom",
+				Usuario:    req.Operador,
+				Driver:     req.Driver,
+				Impressora: "acesso_garcom",
+			},
+		})
+	}
+
+	ctx, cancel := printerpkg.DefaultPrintContext()
+	defer cancel()
+	if err := h.printer.PrintAcessoGarcom(ctx, req); err != nil {
+		registrar(services.StatusErro, err.Error())
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	registrar(services.StatusImpresso, "")
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":      "ok",
 		"impresso_em": time.Now().Format(time.RFC3339),
 	})
 }

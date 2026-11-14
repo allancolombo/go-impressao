@@ -178,6 +178,7 @@ type CaixaFechamentoRequest struct {
 	Computado  []CaixaComputadoItem `json:"-"`
 	Lancado    []CaixaLancadoItem   `json:"lancado"`
 	Sangria    []CaixaSangriaItem   `json:"sangria"`
+	Suprimento []CaixaSangriaItem   `json:"suprimento"`
 	Produtos   []CaixaProdutoItem   `json:"produtos"`
 	Categorias []CaixaCategoriaItem `json:"categorias"`
 	Motoboy    []CaixaMotoboyItem   `json:"motoboy"`
@@ -538,6 +539,12 @@ func (r *CaixaFechamentoRequest) Normalize() {
 	}
 	for i := range r.Lancado {
 		r.Lancado[i].Descricao = strings.TrimSpace(r.Lancado[i].Descricao)
+	}
+	for i := range r.Sangria {
+		r.Sangria[i].Descricao = strings.TrimSpace(r.Sangria[i].Descricao)
+	}
+	for i := range r.Suprimento {
+		r.Suprimento[i].Descricao = strings.TrimSpace(r.Suprimento[i].Descricao)
 	}
 	for i := range r.Produtos {
 		r.Produtos[i].Produto = strings.TrimSpace(r.Produtos[i].Produto)

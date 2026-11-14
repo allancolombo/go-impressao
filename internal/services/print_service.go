@@ -243,6 +243,19 @@ func (s *PrintService) PrintCupons(ctx context.Context, req models.CuponsRequest
 	return tester.PrintCupons(ctx, req)
 }
 
+func (s *PrintService) PrintAcessoGarcom(ctx context.Context, req models.AcessoGarcomRequest) error {
+	tester, ok := s.printer.(interface {
+		PrintAcessoGarcom(ctx context.Context, req models.AcessoGarcomRequest) error
+	})
+	if !ok {
+		return errors.New("impressão do acesso do garçom não suportada")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return tester.PrintAcessoGarcom(ctx, req)
+}
+
 func (s *PrintService) PrintCaixaFechamento(ctx context.Context, req models.CaixaFechamentoRequest) error {
 	tester, ok := s.printer.(interface {
 		PrintCaixaFechamento(ctx context.Context, req models.CaixaFechamentoRequest) error

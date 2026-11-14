@@ -165,6 +165,29 @@ Imprime cupons em quantidade (tela de cupons do sistema, via servidor Delphi). C
 
 Resposta: `{ "status": "ok", "impressos": 10, "impresso_em": "..." }`. Os campos de cada cupom são os da tabela acima. A impressão fica no histórico com canal `cupom`.
 
+## Acesso do garçom (POST /impressao/acesso-garcom)
+
+Comandinha impressa ao cadastrar o garçom (via servidor Delphi, `POST /v2/funcionario/acesso/imprimir`). De cima para baixo: nome da empresa, nome do garçom grande, bloco **WI-FI** (QR Code + rede e senha em texto) e bloco **ACESSO AO SISTEMA** (QR Code que abre o `/login` já logado + endereço, usuário e senha em texto). Os QR Codes saem como imagem (GS v 0) centralizada; o módulo diminui até caber na bobina. Sem `wifi_qrcode` o bloco da Wi-Fi não sai.
+
+```json
+{
+  "driver": "CAIXA (Windows)",
+  "modelo": "80mm",
+  "imprimir_agora": true,
+  "operador": "Carlos",
+  "nome": "João",
+  "usuario": "JOAO",
+  "senha": "4821",
+  "wifi_nome": "Lanchonete Clientes",
+  "wifi_senha": "senha123",
+  "wifi_qrcode": "WIFI:T:WPA;S:Lanchonete Clientes;P:senha123;;",
+  "login_url": "http://192.168.0.10/login",
+  "login_qrcode": "http://192.168.0.10/login?acesso=eyJ1Ijoi..."
+}
+```
+
+Resposta: `{ "status": "ok", "impresso_em": "..." }`. O histórico (canal `acesso_garcom`) não guarda a senha nem o link de login.
+
 ## Layout (80mm)
 
 - Cabeçalho (tipo + número): tarja (reverse), negrito e preenchida até 48 colunas.

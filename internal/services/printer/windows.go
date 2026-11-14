@@ -1430,6 +1430,17 @@ func buildFallbackCaixaFechamentoText(req models.CaixaFechamentoRequest, empresa
 	b.WriteString(leftRightASCII("Total", fmtMoney(totalInf), cols))
 	b.WriteString("\n\n")
 
+	for _, sec := range caixaMovimentoSecoes(req) {
+		b.WriteString(centerASCII(sec.titulo, cols))
+		b.WriteString("\n")
+		for _, l := range sec.linhas {
+			b.WriteString(leftRightASCII(l.desc, fmtMoney(l.valor), cols))
+			b.WriteString("\n")
+		}
+		b.WriteString(leftRightASCII("Total", fmtMoney(sec.total), cols))
+		b.WriteString("\n\n")
+	}
+
 	if len(req.Categorias) > 0 {
 		cats := append([]models.CaixaCategoriaItem(nil), req.Categorias...)
 		sort.SliceStable(cats, func(i, j int) bool {
@@ -2016,6 +2027,21 @@ func buildEscPOSCaixaFechamento(req models.CaixaFechamentoRequest, empresaCfg co
 	}
 	buf = append(buf, encodeCP850(leftRightASCII("TOTAL", fmtMoney(totalInf), cols))...)
 	buf = append(buf, '\n', '\n')
+
+	for _, sec := range caixaMovimentoSecoes(req) {
+		buf = append(buf, 0x1B, 0x61, 0x01)
+		buf = append(buf, 0x1B, 0x45, 0x01)
+		buf = append(buf, encodeCP850(centerASCII(sec.titulo, cols))...)
+		buf = append(buf, 0x1B, 0x45, 0x00)
+		buf = append(buf, 0x1B, 0x61, 0x00)
+		buf = append(buf, '\n')
+		for _, l := range sec.linhas {
+			buf = append(buf, encodeCP850(leftRightASCII(l.desc, fmtMoney(l.valor), cols))...)
+			buf = append(buf, '\n')
+		}
+		buf = append(buf, encodeCP850(leftRightASCII("TOTAL", fmtMoney(sec.total), cols))...)
+		buf = append(buf, '\n', '\n')
+	}
 
 	if len(req.Categorias) > 0 {
 		cats := append([]models.CaixaCategoriaItem(nil), req.Categorias...)
