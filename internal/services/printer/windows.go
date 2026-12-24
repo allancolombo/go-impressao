@@ -21,6 +21,7 @@ import (
 
 	"github.com/goopedir/go-impressao/internal/config"
 	"github.com/goopedir/go-impressao/internal/models"
+	"github.com/goopedir/go-impressao/internal/services/cabecalho"
 	"golang.org/x/text/encoding/charmap"
 	"golang.org/x/text/transform"
 	"golang.org/x/text/unicode/norm"
@@ -32,7 +33,7 @@ import (
 )
 
 type Printer interface {
-	PrintText(ctx context.Context, printerName string, text string, qrcod string, modelo string) error
+	PrintText(ctx context.Context, printerName string, text string, qr ComandaQR, modelo string) error
 }
 
 // WindowsPrinter implementa impressão no Windows via PowerShell (Get-Printer / Out-Printer).
@@ -84,7 +85,14 @@ func (p *WindowsPrinter) getDefaultPrinterName(ctx context.Context) (string, err
 	return name, nil
 }
 
-func (p *WindowsPrinter) PrintText(ctx context.Context, printerName string, text string, qrcod string, modelo string) error {
+// ComandaQR é o QR Code da comanda da cozinha (expedição): conteúdo e se sai
+// antes do cabeçalho ("TOPO") ou depois do texto ("RODAPE").
+type ComandaQR struct {
+	Conteudo string
+	Posicao  string
+}
+
+func (p *WindowsPrinter) PrintText(ctx context.Context, printerName string, text string, qr ComandaQR, modelo string) error {
 	var err error
 	printerName, err = p.resolvePrinterName(ctx, printerName)
 	if err != nil {
@@ -114,7 +122,7 @@ func (p *WindowsPrinter) PrintText(ctx context.Context, printerName string, text
 		maxWidthDots = 384
 	}
 
-	payload := buildEscPOSText(text, qrcod, hasMargins, margins, config.LogoConfig{}, nil, maxWidthDots)
+	payload := buildEscPOSText(text, qr, hasMargins, margins, config.LogoConfig{}, nil, maxWidthDots)
 
 	if err := ctx.Err(); err != nil {
 		return err
@@ -658,7 +666,9 @@ func DefaultPrintContext() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), 30*time.Second)
 }
 
-func buildEscPOSText(text string, qrcod string, hasMargins bool, margins config.PrinterMargins, logo config.LogoConfig, logoBytes []byte, maxWidthDots int) []byte {
+func buildEscPOSText(text string, qr ComandaQR, hasMargins bool, margins config.PrinterMargins, logo config.LogoConfig, logoBytes []byte, maxWidthDots int) []byte {
+	qrcod := qr.Conteudo
+	qrRodape := strings.EqualFold(strings.TrimSpace(qr.Posicao), "RODAPE")
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	if !strings.HasSuffix(text, "\n") {
 		text += "\n"
@@ -711,9 +721,14 @@ func buildEscPOSText(text string, qrcod string, hasMargins bool, margins config.
 		buf = append(buf, 0x1B, 0x61, 0x00)
 	}
 
-	if strings.TrimSpace(qrcod) != "" {
+	// Módulo 6 em 80mm, 5 em 56/58mm (o link da expedição fica com uns 29 módulos)
+	qrModulo := byte(6)
+	if maxWidthDots <= 384 {
+		qrModulo = 5
+	}
+	if strings.TrimSpace(qrcod) != "" && !qrRodape {
 		buf = append(buf, 0x1B, 0x61, 0x01)
-		appendEscPOSQRCode(&buf, qrcod, 6)
+		appendEscPOSQRCode(&buf, qrcod, qrModulo)
 		buf = append(buf, '\n')
 		buf = append(buf, 0x1B, 0x61, 0x00)
 	}
@@ -737,6 +752,13 @@ func buildEscPOSText(text string, qrcod string, hasMargins bool, margins config.
 	}
 
 	buf = append(buf, encodeCP850(rest)...)
+
+	if strings.TrimSpace(qrcod) != "" && qrRodape {
+		buf = append(buf, 0x1B, 0x61, 0x01)
+		appendEscPOSQRCode(&buf, qrcod, qrModulo)
+		buf = append(buf, '\n')
+		buf = append(buf, 0x1B, 0x61, 0x00)
+	}
 
 	if bottomLines > 0 {
 		buf = append(buf, 0x1B, 0x64, byte(minInt(bottomLines, 255)))
@@ -941,6 +963,17 @@ func escposQRCode(data string, size int) []byte {
 }
 
 func empresaHeaderLines(empresaCfg config.EmpresaParametros) []string {
+	if empresaCfg.Cabecalho.Ativo {
+		// Texto puro não tem logo: vale só a escolha das informações (layout 80 mm)
+		out := make([]string, 0, 6)
+		for _, l := range cabecalho.Linhas(empresaCfg, empresaCfg.Cabecalho.Largura80) {
+			if s := sanitizeOneLineASCII(l.Texto); s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+
 	lines := make([]string, 0, 5)
 
 	primeiraLinha := sanitizeOneLineASCII(empresaCfg.Nome)
@@ -1312,25 +1345,15 @@ func buildFallbackCaixaFechamentoText(req models.CaixaFechamentoRequest, empresa
 	ie := "IE: " + sanitizeOneLineASCII(string(empresaCfg.IE))
 
 	var b strings.Builder
-	for _, l := range wrapTextASCII(empresa, cols) {
-		b.WriteString(centerASCII(l, cols))
-		b.WriteString("\n")
+	linhasCab := []string{empresa, cnpj, fantasia, endereco, ie}
+	if empresaCfg.Cabecalho.Ativo {
+		linhasCab = empresaHeaderLines(empresaCfg)
 	}
-	for _, l := range wrapTextASCII(cnpj, cols) {
-		b.WriteString(centerASCII(l, cols))
-		b.WriteString("\n")
-	}
-	for _, l := range wrapTextASCII(fantasia, cols) {
-		b.WriteString(centerASCII(l, cols))
-		b.WriteString("\n")
-	}
-	for _, l := range wrapTextASCII(endereco, cols) {
-		b.WriteString(centerASCII(l, cols))
-		b.WriteString("\n")
-	}
-	for _, l := range wrapTextASCII(ie, cols) {
-		b.WriteString(centerASCII(l, cols))
-		b.WriteString("\n")
+	for _, s := range linhasCab {
+		for _, l := range wrapTextASCII(s, cols) {
+			b.WriteString(centerASCII(l, cols))
+			b.WriteString("\n")
+		}
 	}
 
 	b.WriteString("\n")
@@ -1355,89 +1378,33 @@ func buildFallbackCaixaFechamentoText(req models.CaixaFechamentoRequest, empresa
 		b.WriteString("\n")
 	}
 	if float64(c0.ValorAbertura) != 0 {
-		b.WriteString(leftRightASCII("Valor Abertura", fmtMoney(float64(c0.ValorAbertura)), cols))
+		b.WriteString(leftRightASCII("Valor Abertura", fmtMoneyMilhar(float64(c0.ValorAbertura)), cols))
 		b.WriteString("\n")
 	}
 	if float64(c0.ValorFechamento) != 0 {
-		b.WriteString(leftRightASCII("Valor Fechamento", fmtMoney(float64(c0.ValorFechamento)), cols))
+		b.WriteString(leftRightASCII("Valor Fechamento", fmtMoneyMilhar(float64(c0.ValorFechamento)), cols))
 		b.WriteString("\n")
 	}
 	b.WriteString("\n")
 
-	comp := append([]models.CaixaComputadoItem(nil), req.Computado...)
-	sort.SliceStable(comp, func(i, j int) bool {
-		return float64(comp[i].Valor) > float64(comp[j].Valor)
-	})
-	computadoOrder := make([]string, 0, len(comp))
-	if !req.FechamentoCego {
-		b.WriteString(centerASCII("COMPUTADO", cols))
-		b.WriteString("\n")
-	}
-	totalComp := 0.0
-	for _, it := range comp {
-		desc := strings.ToUpper(sanitizeOneLineASCII(it.Descricao))
-		if strings.TrimSpace(desc) == "" {
-			continue
-		}
-		computadoOrder = append(computadoOrder, desc)
-		if req.FechamentoCego {
-			continue
-		}
-		val := float64(it.Valor)
-		totalComp += val
-		b.WriteString(leftRightASCII(desc, fmtMoney(val), cols))
-		b.WriteString("\n")
-	}
-	if !req.FechamentoCego {
-		b.WriteString(leftRightASCII("Total", fmtMoney(totalComp), cols))
-		b.WriteString("\n\n")
-	}
-
-	inf := append([]models.CaixaLancadoItem(nil), req.Lancado...)
-	orderIndex := make(map[string]int, len(computadoOrder))
-	for i, name := range computadoOrder {
-		if _, ok := orderIndex[name]; ok {
-			continue
-		}
-		orderIndex[name] = i
-	}
-	sort.SliceStable(inf, func(i, j int) bool {
-		di := strings.ToUpper(sanitizeOneLineASCII(inf[i].Descricao))
-		dj := strings.ToUpper(sanitizeOneLineASCII(inf[j].Descricao))
-		ii, okI := orderIndex[di]
-		jj, okJ := orderIndex[dj]
-		if okI && okJ {
-			return ii < jj
-		}
-		if okI != okJ {
-			return okI
-		}
-		return float64(inf[i].Valor) > float64(inf[j].Valor)
-	})
-	b.WriteString(centerASCII("INFORMADO", cols))
+	b.WriteString(centerASCII("PAGAMENTO", cols))
 	b.WriteString("\n")
-	totalInf := 0.0
-	for _, it := range inf {
-		desc := strings.ToUpper(sanitizeOneLineASCII(it.Descricao))
-		if strings.TrimSpace(desc) == "" {
-			continue
-		}
-		val := float64(it.Valor)
-		totalInf += val
-		b.WriteString(leftRightASCII(desc, fmtMoney(val), cols))
+	for _, linha := range caixaPagamentoTexto(req, cols) {
+		b.WriteString(linha)
 		b.WriteString("\n")
 	}
-	b.WriteString(leftRightASCII("Total", fmtMoney(totalInf), cols))
-	b.WriteString("\n\n")
+	b.WriteString("\n")
 
 	for _, sec := range caixaMovimentoSecoes(req) {
 		b.WriteString(centerASCII(sec.titulo, cols))
 		b.WriteString("\n")
 		for _, l := range sec.linhas {
-			b.WriteString(leftRightASCII(l.desc, fmtMoney(l.valor), cols))
+			b.WriteString(leftRightASCII(l.desc, fmtMoneyMilhar(l.valor), cols))
 			b.WriteString("\n")
 		}
-		b.WriteString(leftRightASCII("Total", fmtMoney(sec.total), cols))
+		b.WriteString(strings.Repeat("-", cols))
+		b.WriteString("\n")
+		b.WriteString(leftRightASCII("Total", fmtMoneyMilhar(sec.total), cols))
 		b.WriteString("\n\n")
 	}
 
@@ -1461,6 +1428,8 @@ func buildFallbackCaixaFechamentoText(req models.CaixaFechamentoRequest, empresa
 			b.WriteString(caixaNameQtyMoneyLine(strings.ToUpper(it.Produto), q, v, cols))
 			b.WriteString("\n")
 		}
+		b.WriteString(strings.Repeat("-", cols))
+		b.WriteString("\n")
 		b.WriteString(caixaNameQtyMoneyLine("TOTAL", totalCatQty, totalCatVal, cols))
 		b.WriteString("\n\n")
 	}
@@ -1485,6 +1454,8 @@ func buildFallbackCaixaFechamentoText(req models.CaixaFechamentoRequest, empresa
 			b.WriteString(caixaNameQtyMoneyLine(strings.ToUpper(it.Produto), q, v, cols))
 			b.WriteString("\n")
 		}
+		b.WriteString(strings.Repeat("-", cols))
+		b.WriteString("\n")
 		b.WriteString(caixaNameQtyMoneyLine("TOTAL", totalProdQty, totalProdVal, cols))
 		b.WriteString("\n\n")
 	}
@@ -1515,29 +1486,27 @@ func buildFallbackCaixaFechamentoText(req models.CaixaFechamentoRequest, empresa
 		for _, name := range order {
 			a := m[name]
 			totalTaxas += a.taxa
-			b.WriteString(leftRightASCII(name, fmtMoney(a.taxa), cols))
+			b.WriteString(leftRightASCII(name, fmtMoneyMilhar(a.taxa), cols))
 			b.WriteString("\n")
 		}
-		b.WriteString(leftRightASCII("TOTAL TAXAS", fmtMoney(totalTaxas), cols))
+		b.WriteString(leftRightASCII("TOTAL TAXAS", fmtMoneyMilhar(totalTaxas), cols))
 		b.WriteString("\n")
 	}
 
-	valMesa := float64(c0.ValorMesa)
-	valServico := float64(c0.Servico)
-	valRetirada := float64(c0.ValorVemBuscar)
-	valEntrega := float64(c0.ValorDelivery)
-	sum := valMesa + valServico + valRetirada + valEntrega
+	tot := calcTotaisCaixa(c0)
 
 	b.WriteString("\n")
-	b.WriteString(leftRightASCII("TOTAL MESA", fmtMoney(valMesa), cols))
+	b.WriteString(leftRightASCII("TOTAL MESA", fmtMoneyMilhar(tot.mesa), cols))
 	b.WriteString("\n")
-	b.WriteString(leftRightASCII("TOTAL TAXA SERVICO", fmtMoney(valServico), cols))
+	b.WriteString(leftRightASCII("TOTAL TAXA SERVICO", fmtMoneyMilhar(tot.servico), cols))
 	b.WriteString("\n")
-	b.WriteString(leftRightASCII("TOTAL RETIRADA", fmtMoney(valRetirada), cols))
+	b.WriteString(leftRightASCII("TOTAL RETIRADA", fmtMoneyMilhar(tot.retirada), cols))
 	b.WriteString("\n")
-	b.WriteString(leftRightASCII("TOTAL ENTREGA", fmtMoney(valEntrega), cols))
+	b.WriteString(leftRightASCII("TOTAL ENTREGA", fmtMoneyMilhar(tot.entrega), cols))
 	b.WriteString("\n")
-	b.WriteString(leftRightASCII("TOTAL", fmtMoney(sum), cols))
+	b.WriteString(strings.Repeat("-", cols))
+	b.WriteString("\n")
+	b.WriteString(leftRightASCII("TOTAL", fmtMoneyMilhar(tot.total), cols))
 	b.WriteString("\n")
 
 	b.WriteString("\n")
@@ -1545,9 +1514,11 @@ func buildFallbackCaixaFechamentoText(req models.CaixaFechamentoRequest, empresa
 		b.WriteString(centerASCII(strings.ToUpper(sanitizeOneLineASCII(c0.Usuario)), cols))
 		b.WriteString("\n")
 	}
-	b.WriteString(printedAt.Format("02/01/2006 15:04:05"))
-	b.WriteString("\n")
 	b.WriteString(strings.Repeat("-", cols))
+	b.WriteString("\n")
+	b.WriteString(centerASCII(printedAt.Format("02/01/2006 15:04:05"), cols))
+	b.WriteString("\n")
+	b.WriteString(centerASCII("by goopedir.com", cols))
 	b.WriteString("\n")
 	return b.String()
 }
@@ -1583,15 +1554,17 @@ func buildEscPOSConferencia(req models.ConferenciaRequest, empresaCfg config.Emp
 	headerLines := empresaHeaderLines(empresaCfg)
 	mesa := strings.ToUpper(sanitizeOneLineASCII(req.Mesa))
 
-	buf = append(buf, 0x1B, 0x61, 0x01)
-	buf = append(buf, 0x1B, 0x45, 0x01)
-	for _, line := range headerLines {
-		for _, l := range wrapTextASCII(line, cols) {
-			buf = append(buf, encodeCP850(centerASCII(l, cols))...)
-			buf = append(buf, '\n')
+	if !appendCabecalhoEmpresa(&buf, empresaCfg, widthDots) {
+		buf = append(buf, 0x1B, 0x61, 0x01)
+		buf = append(buf, 0x1B, 0x45, 0x01)
+		for _, line := range headerLines {
+			for _, l := range wrapTextASCII(line, cols) {
+				buf = append(buf, encodeCP850(centerASCII(l, cols))...)
+				buf = append(buf, '\n')
+			}
 		}
+		buf = append(buf, 0x1B, 0x45, 0x00)
 	}
-	buf = append(buf, 0x1B, 0x45, 0x00)
 
 	buf = append(buf, '\n')
 	if isComandaConferencia(req) {
@@ -1728,6 +1701,34 @@ func buildEscPOSConferencia(req models.ConferenciaRequest, empresaCfg config.Emp
 	return buf
 }
 
+// appendCabecalhoCaixaTexto é o cabeçalho de texto da sangria e do fechamento
+// (sem layout configurado).
+func appendCabecalhoCaixaTexto(buf *[]byte, empresaCfg config.EmpresaParametros, cols int) {
+	empresa := sanitizeOneLineASCII(empresaCfg.Nome)
+	if empresa == "" {
+		empresa = sanitizeOneLineASCII(empresaCfg.Razao)
+	}
+	cnpj := "CNPJ: " + sanitizeOneLineASCII(empresaCfg.CNPJ)
+	fantasia := sanitizeOneLineASCII(empresaCfg.Razao)
+	endereco := sanitizeOneLineASCII(fmt.Sprintf("%s, %s, %s/%s - CEP %s", empresaCfg.Rua, empresaCfg.Bairro, empresaCfg.Cidade, empresaCfg.Estado, empresaCfg.CEP))
+	ie := "IE: " + sanitizeOneLineASCII(string(empresaCfg.IE))
+
+	linha := func(s string) {
+		for _, l := range wrapTextASCII(s, cols) {
+			*buf = append(*buf, encodeCP850(centerASCII(l, cols))...)
+			*buf = append(*buf, '\n')
+		}
+	}
+	*buf = append(*buf, 0x1B, 0x61, 0x01)
+	*buf = append(*buf, 0x1B, 0x45, 0x01)
+	linha(empresa)
+	*buf = append(*buf, 0x1B, 0x45, 0x00)
+	linha(cnpj)
+	linha(fantasia)
+	linha(endereco)
+	linha(ie)
+}
+
 func buildEscPOSSangria(req models.SangriaRequest, empresaCfg config.EmpresaParametros, printedAt time.Time, hasMargins bool, margins config.PrinterMargins, maxWidthDots int, maxCols int) []byte {
 	const dotsPerMM = 8
 	const dotsPerCol = 12
@@ -1765,37 +1766,8 @@ func buildEscPOSSangria(req models.SangriaRequest, empresaCfg config.EmpresaPara
 		buf = append(buf, 0x1B, 0x64, byte(minInt(topLines, 255)))
 	}
 
-	empresa := sanitizeOneLineASCII(empresaCfg.Nome)
-	if empresa == "" {
-		empresa = sanitizeOneLineASCII(empresaCfg.Razao)
-	}
-	cnpj := "CNPJ: " + sanitizeOneLineASCII(empresaCfg.CNPJ)
-	fantasia := sanitizeOneLineASCII(empresaCfg.Razao)
-	endereco := sanitizeOneLineASCII(fmt.Sprintf("%s, %s, %s/%s - CEP %s", empresaCfg.Rua, empresaCfg.Bairro, empresaCfg.Cidade, empresaCfg.Estado, empresaCfg.CEP))
-	ie := "IE: " + sanitizeOneLineASCII(string(empresaCfg.IE))
-
-	buf = append(buf, 0x1B, 0x61, 0x01)
-	buf = append(buf, 0x1B, 0x45, 0x01)
-	for _, l := range wrapTextASCII(empresa, cols) {
-		buf = append(buf, encodeCP850(centerASCII(l, cols))...)
-		buf = append(buf, '\n')
-	}
-	buf = append(buf, 0x1B, 0x45, 0x00)
-	for _, l := range wrapTextASCII(cnpj, cols) {
-		buf = append(buf, encodeCP850(centerASCII(l, cols))...)
-		buf = append(buf, '\n')
-	}
-	for _, l := range wrapTextASCII(fantasia, cols) {
-		buf = append(buf, encodeCP850(centerASCII(l, cols))...)
-		buf = append(buf, '\n')
-	}
-	for _, l := range wrapTextASCII(endereco, cols) {
-		buf = append(buf, encodeCP850(centerASCII(l, cols))...)
-		buf = append(buf, '\n')
-	}
-	for _, l := range wrapTextASCII(ie, cols) {
-		buf = append(buf, encodeCP850(centerASCII(l, cols))...)
-		buf = append(buf, '\n')
+	if !appendCabecalhoEmpresa(&buf, empresaCfg, widthDots) {
+		appendCabecalhoCaixaTexto(&buf, empresaCfg, cols)
 	}
 
 	buf = append(buf, '\n')
@@ -1880,37 +1852,8 @@ func buildEscPOSCaixaFechamento(req models.CaixaFechamentoRequest, empresaCfg co
 		buf = append(buf, 0x1B, 0x64, byte(minInt(topLines, 255)))
 	}
 
-	empresa := sanitizeOneLineASCII(empresaCfg.Nome)
-	if empresa == "" {
-		empresa = sanitizeOneLineASCII(empresaCfg.Razao)
-	}
-	cnpj := "CNPJ: " + sanitizeOneLineASCII(empresaCfg.CNPJ)
-	fantasia := sanitizeOneLineASCII(empresaCfg.Razao)
-	endereco := sanitizeOneLineASCII(fmt.Sprintf("%s, %s, %s/%s - CEP %s", empresaCfg.Rua, empresaCfg.Bairro, empresaCfg.Cidade, empresaCfg.Estado, empresaCfg.CEP))
-	ie := "IE: " + sanitizeOneLineASCII(string(empresaCfg.IE))
-
-	buf = append(buf, 0x1B, 0x61, 0x01)
-	buf = append(buf, 0x1B, 0x45, 0x01)
-	for _, l := range wrapTextASCII(empresa, cols) {
-		buf = append(buf, encodeCP850(centerASCII(l, cols))...)
-		buf = append(buf, '\n')
-	}
-	buf = append(buf, 0x1B, 0x45, 0x00)
-	for _, l := range wrapTextASCII(cnpj, cols) {
-		buf = append(buf, encodeCP850(centerASCII(l, cols))...)
-		buf = append(buf, '\n')
-	}
-	for _, l := range wrapTextASCII(fantasia, cols) {
-		buf = append(buf, encodeCP850(centerASCII(l, cols))...)
-		buf = append(buf, '\n')
-	}
-	for _, l := range wrapTextASCII(endereco, cols) {
-		buf = append(buf, encodeCP850(centerASCII(l, cols))...)
-		buf = append(buf, '\n')
-	}
-	for _, l := range wrapTextASCII(ie, cols) {
-		buf = append(buf, encodeCP850(centerASCII(l, cols))...)
-		buf = append(buf, '\n')
+	if !appendCabecalhoEmpresa(&buf, empresaCfg, widthDots) {
+		appendCabecalhoCaixaTexto(&buf, empresaCfg, cols)
 	}
 
 	buf = append(buf, '\n')
@@ -1941,92 +1884,26 @@ func buildEscPOSCaixaFechamento(req models.CaixaFechamentoRequest, empresaCfg co
 		buf = append(buf, '\n')
 	}
 	if float64(c0.ValorAbertura) != 0 {
-		buf = append(buf, encodeCP850(leftRightASCII("Valor Abertura", fmtMoney(float64(c0.ValorAbertura)), cols))...)
+		buf = append(buf, encodeCP850(leftRightASCII("Valor Abertura", fmtMoneyMilhar(float64(c0.ValorAbertura)), cols))...)
 		buf = append(buf, '\n')
 	}
 	if float64(c0.ValorFechamento) != 0 {
-		buf = append(buf, encodeCP850(leftRightASCII("Valor Fechamento", fmtMoney(float64(c0.ValorFechamento)), cols))...)
+		buf = append(buf, encodeCP850(leftRightASCII("Valor Fechamento", fmtMoneyMilhar(float64(c0.ValorFechamento)), cols))...)
 		buf = append(buf, '\n')
 	}
 	buf = append(buf, '\n')
 
-	comp := append([]models.CaixaComputadoItem(nil), req.Computado...)
-	sort.SliceStable(comp, func(i, j int) bool {
-		return float64(comp[i].Valor) > float64(comp[j].Valor)
-	})
-	computadoOrder := make([]string, 0, len(comp))
-	if !req.FechamentoCego {
-		buf = append(buf, 0x1B, 0x61, 0x01)
-		buf = append(buf, 0x1B, 0x45, 0x01)
-		buf = append(buf, encodeCP850(centerASCII("COMPUTADO", cols))...)
-		buf = append(buf, 0x1B, 0x45, 0x00)
-		buf = append(buf, 0x1B, 0x61, 0x00)
-		buf = append(buf, '\n')
-	}
-	buf = append(buf, 0x1B, 0x61, 0x00)
-	buf = append(buf, 0x1B, 0x45, 0x00)
-	totalComp := 0.0
-	for _, it := range comp {
-		desc := strings.ToUpper(sanitizeOneLineASCII(it.Descricao))
-		if strings.TrimSpace(desc) == "" {
-			continue
-		}
-		computadoOrder = append(computadoOrder, desc)
-		if req.FechamentoCego {
-			continue
-		}
-		val := float64(it.Valor)
-		totalComp += val
-		buf = append(buf, encodeCP850(leftRightASCII(desc, fmtMoney(val), cols))...)
-		buf = append(buf, '\n')
-	}
-	if !req.FechamentoCego {
-		buf = append(buf, encodeCP850(leftRightASCII("TOTAL", fmtMoney(totalComp), cols))...)
-		buf = append(buf, '\n', '\n')
-	}
-
-	inf := append([]models.CaixaLancadoItem(nil), req.Lancado...)
-	orderIndex := make(map[string]int, len(computadoOrder))
-	for i, name := range computadoOrder {
-		if _, ok := orderIndex[name]; ok {
-			continue
-		}
-		orderIndex[name] = i
-	}
-	sort.SliceStable(inf, func(i, j int) bool {
-		di := strings.ToUpper(sanitizeOneLineASCII(inf[i].Descricao))
-		dj := strings.ToUpper(sanitizeOneLineASCII(inf[j].Descricao))
-		ii, okI := orderIndex[di]
-		jj, okJ := orderIndex[dj]
-		if okI && okJ {
-			return ii < jj
-		}
-		if okI != okJ {
-			return okI
-		}
-		return float64(inf[i].Valor) > float64(inf[j].Valor)
-	})
 	buf = append(buf, 0x1B, 0x61, 0x01)
 	buf = append(buf, 0x1B, 0x45, 0x01)
-	buf = append(buf, encodeCP850(centerASCII("INFORMADO", cols))...)
+	buf = append(buf, encodeCP850(centerASCII("PAGAMENTO", cols))...)
 	buf = append(buf, 0x1B, 0x45, 0x00)
 	buf = append(buf, 0x1B, 0x61, 0x00)
 	buf = append(buf, '\n')
-	buf = append(buf, 0x1B, 0x61, 0x00)
-	buf = append(buf, 0x1B, 0x45, 0x00)
-	totalInf := 0.0
-	for _, it := range inf {
-		desc := strings.ToUpper(sanitizeOneLineASCII(it.Descricao))
-		if strings.TrimSpace(desc) == "" {
-			continue
-		}
-		val := float64(it.Valor)
-		totalInf += val
-		buf = append(buf, encodeCP850(leftRightASCII(desc, fmtMoney(val), cols))...)
+	for _, linha := range caixaPagamentoTexto(req, cols) {
+		buf = append(buf, encodeCP850(linha)...)
 		buf = append(buf, '\n')
 	}
-	buf = append(buf, encodeCP850(leftRightASCII("TOTAL", fmtMoney(totalInf), cols))...)
-	buf = append(buf, '\n', '\n')
+	buf = append(buf, '\n')
 
 	for _, sec := range caixaMovimentoSecoes(req) {
 		buf = append(buf, 0x1B, 0x61, 0x01)
@@ -2036,10 +1913,12 @@ func buildEscPOSCaixaFechamento(req models.CaixaFechamentoRequest, empresaCfg co
 		buf = append(buf, 0x1B, 0x61, 0x00)
 		buf = append(buf, '\n')
 		for _, l := range sec.linhas {
-			buf = append(buf, encodeCP850(leftRightASCII(l.desc, fmtMoney(l.valor), cols))...)
+			buf = append(buf, encodeCP850(leftRightASCII(l.desc, fmtMoneyMilhar(l.valor), cols))...)
 			buf = append(buf, '\n')
 		}
-		buf = append(buf, encodeCP850(leftRightASCII("TOTAL", fmtMoney(sec.total), cols))...)
+		buf = append(buf, []byte(strings.Repeat("-", cols))...)
+		buf = append(buf, '\n')
+		buf = append(buf, encodeCP850(leftRightASCII("TOTAL", fmtMoneyMilhar(sec.total), cols))...)
 		buf = append(buf, '\n', '\n')
 	}
 
@@ -2067,6 +1946,8 @@ func buildEscPOSCaixaFechamento(req models.CaixaFechamentoRequest, empresaCfg co
 			buf = append(buf, encodeCP850(caixaNameQtyMoneyLine(strings.ToUpper(it.Produto), q, v, cols))...)
 			buf = append(buf, '\n')
 		}
+		buf = append(buf, []byte(strings.Repeat("-", cols))...)
+		buf = append(buf, '\n')
 		buf = append(buf, encodeCP850(caixaNameQtyMoneyLine("TOTAL", totalCatQty, totalCatVal, cols))...)
 		buf = append(buf, '\n', '\n')
 	}
@@ -2095,6 +1976,8 @@ func buildEscPOSCaixaFechamento(req models.CaixaFechamentoRequest, empresaCfg co
 			buf = append(buf, encodeCP850(caixaNameQtyMoneyLine(strings.ToUpper(it.Produto), q, v, cols))...)
 			buf = append(buf, '\n')
 		}
+		buf = append(buf, []byte(strings.Repeat("-", cols))...)
+		buf = append(buf, '\n')
 		buf = append(buf, encodeCP850(caixaNameQtyMoneyLine("TOTAL", totalProdQty, totalProdVal, cols))...)
 		buf = append(buf, '\n', '\n')
 	}
@@ -2130,30 +2013,28 @@ func buildEscPOSCaixaFechamento(req models.CaixaFechamentoRequest, empresaCfg co
 		for _, name := range order {
 			a := m[name]
 			totalTaxas += a.taxa
-			buf = append(buf, encodeCP850(leftRightASCII(name, fmtMoney(a.taxa), cols))...)
+			buf = append(buf, encodeCP850(leftRightASCII(name, fmtMoneyMilhar(a.taxa), cols))...)
 			buf = append(buf, '\n')
 		}
-		buf = append(buf, encodeCP850(leftRightASCII("TOTAL TAXAS", fmtMoney(totalTaxas), cols))...)
+		buf = append(buf, encodeCP850(leftRightASCII("TOTAL TAXAS", fmtMoneyMilhar(totalTaxas), cols))...)
 		buf = append(buf, '\n')
 	}
 
-	valMesa := float64(c0.ValorMesa)
-	valServico := float64(c0.Servico)
-	valRetirada := float64(c0.ValorVemBuscar)
-	valEntrega := float64(c0.ValorDelivery)
-	sum := valMesa + valServico + valRetirada + valEntrega
+	tot := calcTotaisCaixa(c0)
 
 	buf = append(buf, '\n')
-	buf = append(buf, encodeCP850(leftRightASCII("TOTAL MESA", fmtMoney(valMesa), cols))...)
+	buf = append(buf, encodeCP850(leftRightASCII("TOTAL MESA", fmtMoneyMilhar(tot.mesa), cols))...)
 	buf = append(buf, '\n')
-	buf = append(buf, encodeCP850(leftRightASCII("TOTAL TAXA SERVICO", fmtMoney(valServico), cols))...)
+	buf = append(buf, encodeCP850(leftRightASCII("TOTAL TAXA SERVICO", fmtMoneyMilhar(tot.servico), cols))...)
 	buf = append(buf, '\n')
-	buf = append(buf, encodeCP850(leftRightASCII("TOTAL RETIRADA", fmtMoney(valRetirada), cols))...)
+	buf = append(buf, encodeCP850(leftRightASCII("TOTAL RETIRADA", fmtMoneyMilhar(tot.retirada), cols))...)
 	buf = append(buf, '\n')
-	buf = append(buf, encodeCP850(leftRightASCII("TOTAL ENTREGA", fmtMoney(valEntrega), cols))...)
+	buf = append(buf, encodeCP850(leftRightASCII("TOTAL ENTREGA", fmtMoneyMilhar(tot.entrega), cols))...)
 	buf = append(buf, '\n')
 	buf = append(buf, 0x1B, 0x45, 0x01)
-	buf = append(buf, encodeCP850(leftRightASCII("TOTAL", fmtMoney(sum), cols))...)
+	buf = append(buf, []byte(strings.Repeat("-", cols))...)
+	buf = append(buf, '\n')
+	buf = append(buf, encodeCP850(leftRightASCII("TOTAL", fmtMoneyMilhar(tot.total), cols))...)
 	buf = append(buf, 0x1B, 0x45, 0x00)
 	buf = append(buf, '\n')
 
@@ -2164,9 +2045,11 @@ func buildEscPOSCaixaFechamento(req models.CaixaFechamentoRequest, empresaCfg co
 		buf = append(buf, '\n')
 		buf = append(buf, 0x1B, 0x61, 0x00)
 	}
-	buf = append(buf, encodeCP850(printedAt.Format("02/01/2006 15:04:05"))...)
-	buf = append(buf, '\n')
 	buf = append(buf, encodeCP850(strings.Repeat("-", cols))...)
+	buf = append(buf, '\n')
+	buf = append(buf, encodeCP850(centerASCII(printedAt.Format("02/01/2006 15:04:05"), cols))...)
+	buf = append(buf, '\n')
+	buf = append(buf, encodeCP850(centerASCII("by goopedir.com", cols))...)
 	buf = append(buf, '\n')
 
 	if bottomLines > 0 {
@@ -2430,7 +2313,7 @@ func caixaNameQtyMoneyLine(name string, qty float64, money float64, cols int) st
 		n = "-"
 	}
 	q := formatCaixaQuantidade(qty)
-	m := fmtAmountBR(money)
+	m := fmtAmountMilhar(money)
 	return padRightASCII(truncASCII(n, nameW), nameW) + " " + padLeftASCII(q, qtyW) + " " + padLeftASCII(m, moneyW)
 }
 

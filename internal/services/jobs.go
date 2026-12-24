@@ -98,6 +98,18 @@ func (s *JobStore) MarkUUID(uuid string) (already bool) {
 	return false
 }
 
+// ForgetUUID libera um uuid marcado com MarkUUID (ex.: a impressão falhou e o
+// mesmo envio pode ser tentado de novo).
+func (s *JobStore) ForgetUUID(uuid string) {
+	u := strings.ToLower(strings.TrimSpace(uuid))
+	if u == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.seenUUIDs, u)
+}
+
 func (s *JobStore) ReserveUUIDs(uuids []string) (duplicate string, ok bool) {
 	uniq := make(map[string]struct{}, len(uuids))
 	for _, u := range uuids {

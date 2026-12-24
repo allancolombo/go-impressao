@@ -325,15 +325,17 @@ func buildEscPOSCupomTicket(c *models.ConferenciaCupom, empresaCfg config.Empres
 		}
 	}
 
-	buf = append(buf, 0x1B, 0x61, 0x01)
-	buf = append(buf, 0x1B, 0x45, 0x01)
-	for _, line := range empresaHeaderLines(empresaCfg) {
-		for _, l := range wrapTextASCII(line, cols) {
-			buf = append(buf, encodeCP850(centerASCII(l, cols))...)
-			buf = append(buf, '\n')
+	if !appendCabecalhoEmpresa(&buf, empresaCfg, widthDots) {
+		buf = append(buf, 0x1B, 0x61, 0x01)
+		buf = append(buf, 0x1B, 0x45, 0x01)
+		for _, line := range empresaHeaderLines(empresaCfg) {
+			for _, l := range wrapTextASCII(line, cols) {
+				buf = append(buf, encodeCP850(centerASCII(l, cols))...)
+				buf = append(buf, '\n')
+			}
 		}
+		buf = append(buf, 0x1B, 0x45, 0x00)
 	}
-	buf = append(buf, 0x1B, 0x45, 0x00)
 	buf = append(buf, 0x1B, 0x61, 0x00)
 
 	appendEscPOSCupom(&buf, c, cols, fontStyle)

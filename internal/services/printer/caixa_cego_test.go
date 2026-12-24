@@ -23,25 +23,20 @@ func caixaFechamentoTeste(cego bool) models.CaixaFechamentoRequest {
 	}
 }
 
-func TestCaixaFechamentoCegoOcultaComputado(t *testing.T) {
+func TestCaixaFechamentoCegoMostraComputado(t *testing.T) {
 	agora := time.Date(2026, 11, 9, 12, 0, 0, 0, time.Local)
 	cfg := config.EmpresaParametros{}
 
-	normal := buildFallbackCaixaFechamentoText(caixaFechamentoTeste(false), cfg, agora, 48)
-	if !strings.Contains(normal, "COMPUTADO") || !strings.Contains(normal, "150,50") {
-		t.Fatalf("fechamento normal deveria mostrar o computado:\n%s", normal)
-	}
-
-	cego := buildFallbackCaixaFechamentoText(caixaFechamentoTeste(true), cfg, agora, 48)
-	if strings.Contains(cego, "COMPUTADO") || strings.Contains(cego, "150,50") {
-		t.Fatalf("fechamento às cegas não pode mostrar o computado:\n%s", cego)
-	}
-	if !strings.Contains(cego, "INFORMADO") || !strings.Contains(cego, "140,00") {
-		t.Fatalf("fechamento às cegas deve manter o informado:\n%s", cego)
-	}
-
-	escpos := string(buildEscPOSCaixaFechamento(caixaFechamentoTeste(true), cfg, agora, false, config.PrinterMargins{}, 0, 48))
-	if strings.Contains(escpos, "COMPUTADO") || strings.Contains(escpos, "150,50") {
-		t.Fatal("ESC/POS às cegas não pode mostrar o computado")
+	for _, cego := range []bool{false, true} {
+		texto := buildFallbackCaixaFechamentoText(caixaFechamentoTeste(cego), cfg, agora, 48)
+		for _, esperado := range []string{"PAGAMENTO", "by goopedir.com", "Computado", "Informado", "150,50", "140,00", strings.Repeat("-", 48)} {
+			if !strings.Contains(texto, esperado) {
+				t.Fatalf("cego=%v: faltou %q:\n%s", cego, esperado, texto)
+			}
+		}
+		escpos := string(buildEscPOSCaixaFechamento(caixaFechamentoTeste(cego), cfg, agora, false, config.PrinterMargins{}, 0, 48))
+		if !strings.Contains(escpos, "Computado") || !strings.Contains(escpos, "150,50") || !strings.Contains(escpos, "--------") {
+			t.Fatalf("cego=%v: ESC/POS sem computado ou sem tracejado", cego)
+		}
 	}
 }

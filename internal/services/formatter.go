@@ -48,6 +48,14 @@ func (f *Formatter) FormatComandaCozinhaWithCols(r models.ImpressaoCozinhaReques
 		b.WriteString("\n")
 	}
 
+	// Código da comanda (expedição): fica junto do QR, para digitar se o QR
+	// não ler. No topo o QR sai antes do cabeçalho; no rodapé, depois do texto.
+	codigoComanda := comandaCodigoLinha(r)
+	if codigoComanda != "" && r.QRCodPosicao != "RODAPE" {
+		b.WriteString(centerLine(codigoComanda, cols))
+		b.WriteString("\n")
+	}
+
 	b.WriteString("\n")
 
 	lastProdCat := ""
@@ -107,7 +115,21 @@ func (f *Formatter) FormatComandaCozinhaWithCols(r models.ImpressaoCozinhaReques
 	b.WriteString(centerLine("By GooPedir", cols))
 	b.WriteString("\n")
 
+	if codigoComanda != "" && r.QRCodPosicao == "RODAPE" {
+		b.WriteString("\n")
+		b.WriteString(centerLine(codigoComanda, cols))
+		b.WriteString("\n")
+	}
+
 	return b.String()
+}
+
+func comandaCodigoLinha(r models.ImpressaoCozinhaRequest) string {
+	codigo := sanitizeText(r.QRCodTexto)
+	if codigo == "" || strings.TrimSpace(r.QRCod) == "" {
+		return ""
+	}
+	return "COMANDA " + codigo
 }
 
 // FormatComandaCozinha aplica o layout definido:

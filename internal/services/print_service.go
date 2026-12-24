@@ -35,6 +35,10 @@ func kitchenCols(cfg *config.Manager, printerName string, modelo string) int {
 	return 48
 }
 
+func comandaQR(r models.ImpressaoCozinhaRequest) printer.ComandaQR {
+	return printer.ComandaQR{Conteudo: r.QRCod, Posicao: r.QRCodPosicao}
+}
+
 func NewPrintService(logger *log.Logger, jobStore *JobStore, formatter *Formatter, printer printer.Printer, history *HistoryStore, cfg *config.Manager) *PrintService {
 	return &PrintService{
 		logger:    logger,
@@ -76,7 +80,7 @@ func (s *PrintService) StartPrint(jobID string) error {
 		ctx, cancel := printer.DefaultPrintContext()
 		defer cancel()
 
-		err := s.printer.PrintText(ctx, payload.Driver, text, payload.QRCod, payload.Modelo)
+		err := s.printer.PrintText(ctx, payload.Driver, text, comandaQR(payload), payload.Modelo)
 		if err != nil {
 			s.logger.Printf("job=%s erro ao imprimir: %v", jobID, err)
 			_ = s.jobStore.Update(jobID, func(j *Job) {
@@ -142,7 +146,7 @@ func (s *PrintService) PrintNow(ctx context.Context, jobID string) error {
 	text := s.formatter.FormatComandaCozinhaWithCols(payload, printedAt, cols)
 
 	s.logger.Printf("job=%s impressão síncrona impressora_erp=%q impressora_windows=%q", jobID, job.Payload.Impressora, job.Payload.Driver)
-	if err := s.printer.PrintText(ctx, payload.Driver, text, payload.QRCod, payload.Modelo); err != nil {
+	if err := s.printer.PrintText(ctx, payload.Driver, text, comandaQR(payload), payload.Modelo); err != nil {
 		if s.history != nil {
 			_ = s.history.Add(HistoryRecord{
 				ID:                "job-" + jobID + "-" + strconv.FormatInt(printedAt.UnixNano(), 10),
@@ -254,6 +258,19 @@ func (s *PrintService) PrintAcessoGarcom(ctx context.Context, req models.AcessoG
 		ctx = context.Background()
 	}
 	return tester.PrintAcessoGarcom(ctx, req)
+}
+
+func (s *PrintService) PrintDocumento(ctx context.Context, req models.DocumentoRequest) error {
+	tester, ok := s.printer.(interface {
+		PrintDocumento(ctx context.Context, req models.DocumentoRequest) error
+	})
+	if !ok {
+		return errors.New("impressão de documento não suportada")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return tester.PrintDocumento(ctx, req)
 }
 
 func (s *PrintService) PrintCaixaFechamento(ctx context.Context, req models.CaixaFechamentoRequest) error {

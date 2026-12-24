@@ -23,6 +23,8 @@ type ImpressaoCozinhaRequest struct {
 	Numero        int           `json:"numero"`
 	UUID          string        `json:"uuid,omitempty"`
 	QRCod         string        `json:"qrcod,omitempty"`
+	QRCodTexto    string        `json:"qrcod_texto,omitempty"`   // código da comanda em texto (expedição)
+	QRCodPosicao  string        `json:"qrcod_posicao,omitempty"` // "TOPO" (padrão) | "RODAPE"
 	Cliente       string        `json:"cliente,omitempty"`
 	Usuario       string        `json:"usuario"`
 	Driver        string        `json:"driver"`
@@ -165,6 +167,9 @@ type SangriaRequest struct {
 	ImprimirAgora bool    `json:"imprimir_agora"`
 	Driver        string  `json:"driver"`
 	Modelo        string  `json:"modelo"` // "56mm" | "58mm" | "80mm"
+	// UUID identifica o envio. O servidor reenvia o mesmo corpo quando nao
+	// recebeu resposta a tempo; com o uuid repetido a sangria nao sai de novo.
+	UUID string `json:"uuid,omitempty"`
 }
 
 type CaixaFechamentoRequest struct {
@@ -182,6 +187,9 @@ type CaixaFechamentoRequest struct {
 	Produtos   []CaixaProdutoItem   `json:"produtos"`
 	Categorias []CaixaCategoriaItem `json:"categorias"`
 	Motoboy    []CaixaMotoboyItem   `json:"motoboy"`
+
+	// UUID identifica o envio (mesmo papel do uuid da sangria).
+	UUID string `json:"uuid,omitempty"`
 }
 
 type CaixaComputadoItem struct {
@@ -200,6 +208,7 @@ type CaixaComputadoItem struct {
 	ValorMesa      FlexFloat `json:"valorMesa"`
 	ValorVemBuscar FlexFloat `json:"valorVemBuscar"`
 	ValorDelivery  FlexFloat `json:"valorDelivery"`
+	TaxaEntrega    FlexFloat `json:"taxaEntrega"`
 	Servico        FlexFloat `json:"servico"`
 }
 
@@ -391,6 +400,11 @@ func (r *ImpressaoCozinhaRequest) Normalize() {
 	r.UUID = strings.ToLower(strings.TrimSpace(r.UUID))
 	r.Cliente = strings.TrimSpace(r.Cliente)
 	r.QRCod = strings.TrimSpace(r.QRCod)
+	r.QRCodTexto = strings.TrimSpace(r.QRCodTexto)
+	r.QRCodPosicao = strings.ToUpper(strings.TrimSpace(r.QRCodPosicao))
+	if r.QRCodPosicao != "RODAPE" {
+		r.QRCodPosicao = "TOPO"
+	}
 
 	for i := range r.Produtos {
 		r.Produtos[i].UUID = strings.ToLower(strings.TrimSpace(r.Produtos[i].UUID))
@@ -524,9 +538,11 @@ func (r *SangriaRequest) Normalize() {
 	r.CX = strings.TrimSpace(r.CX)
 	r.Driver = strings.TrimSpace(r.Driver)
 	r.Modelo = strings.TrimSpace(strings.ToLower(r.Modelo))
+	r.UUID = strings.ToLower(strings.TrimSpace(r.UUID))
 }
 
 func (r *CaixaFechamentoRequest) Normalize() {
+	r.UUID = strings.ToLower(strings.TrimSpace(r.UUID))
 	r.Driver = strings.TrimSpace(r.Driver)
 	r.Modelo = strings.TrimSpace(strings.ToLower(r.Modelo))
 	for i := range r.Computado {

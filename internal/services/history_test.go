@@ -33,3 +33,22 @@ func TestParseCursor(t *testing.T) {
 		t.Fatalf("esperava erro")
 	}
 }
+
+func TestHasPrintedUUID(t *testing.T) {
+	s := &HistoryStore{records: []HistoryRecord{
+		{Status: StatusErro, Canal: "sangria", Payload: models.ImpressaoCozinhaRequest{UUID: "falhou"}},
+		{Status: StatusImpresso, Canal: "sangria", Payload: models.ImpressaoCozinhaRequest{UUID: "abc-123"}},
+	}}
+	if !s.HasPrintedUUID("sangria", "ABC-123") {
+		t.Fatalf("esperava encontrar o uuid impresso")
+	}
+	if s.HasPrintedUUID("sangria", "falhou") {
+		t.Fatalf("impressão com erro não conta como impressa")
+	}
+	if s.HasPrintedUUID("caixa", "abc-123") {
+		t.Fatalf("uuid de outro canal não conta")
+	}
+	if s.HasPrintedUUID("sangria", "") {
+		t.Fatalf("uuid vazio nunca conta")
+	}
+}

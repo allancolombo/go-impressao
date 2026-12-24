@@ -245,6 +245,7 @@ func (h *ImpressaoHandler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/impressao/sangria", h.handleSangria)
 	mux.HandleFunc("/impressao/cupons", h.handleCupons)
 	mux.HandleFunc("/impressao/acesso-garcom", h.handleAcessoGarcom)
+	mux.HandleFunc("/impressao/documento", h.handleDocumento)
 	mux.HandleFunc("/impressao/caixa/fechamento", h.handleCaixaFechamento)
 }
 
@@ -268,6 +269,7 @@ func (h *ImpressaoHandler) handleIndex(w http.ResponseWriter, r *http.Request) {
 <body>
 <h1>go-impressao</h1>
 <p>Configuração da URL principal: <a href="/config">/config</a></p>
+<p>Cabeçalho dos cupons: <a href="/config/cabecalho">/config/cabecalho</a></p>
 <p>Histórico de impressões: <a href="/impressao/cozinha/historico">/impressao/cozinha/historico</a></p>
 <p>Endpoint principal: <code>POST /impressao/cozinha</code></p>
 <pre>curl -X POST http://127.0.0.1:PORTA/impressao/cozinha ^
@@ -879,9 +881,14 @@ func (h *ImpressaoHandler) handleSangria(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	if h.reenvioJaImpresso(w, "sangria", req.UUID) {
+		return
+	}
+
 	ctx, cancel := printerpkg.DefaultPrintContext()
 	defer cancel()
 	if err := h.printer.PrintSangria(ctx, req); err != nil {
+		h.liberarReenvio("sangria", req.UUID)
 		if h.history != nil {
 			j, _ := json.MarshalIndent(req, "", "  ")
 			_ = h.history.Add(services.HistoryRecord{
@@ -901,6 +908,7 @@ func (h *ImpressaoHandler) handleSangria(w http.ResponseWriter, r *http.Request)
 					Usuario:    strings.TrimSpace(req.Operador),
 					Driver:     strings.TrimSpace(req.Driver),
 					Impressora: "sangria",
+					UUID:       req.UUID,
 					Produtos:   nil,
 				},
 			})
@@ -927,6 +935,7 @@ func (h *ImpressaoHandler) handleSangria(w http.ResponseWriter, r *http.Request)
 				Usuario:    strings.TrimSpace(req.Operador),
 				Driver:     strings.TrimSpace(req.Driver),
 				Impressora: "sangria",
+				UUID:       req.UUID,
 				Produtos:   nil,
 			},
 		})
@@ -1140,9 +1149,14 @@ func (h *ImpressaoHandler) handleCaixaFechamento(w http.ResponseWriter, r *http.
 		return
 	}
 
+	if h.reenvioJaImpresso(w, "caixa", req.UUID) {
+		return
+	}
+
 	ctx, cancel := printerpkg.DefaultPrintContext()
 	defer cancel()
 	if err := h.printer.PrintCaixaFechamento(ctx, req); err != nil {
+		h.liberarReenvio("caixa", req.UUID)
 		if h.history != nil {
 			j, _ := json.MarshalIndent(req, "", "  ")
 			caixaID := 0
@@ -1165,6 +1179,7 @@ func (h *ImpressaoHandler) handleCaixaFechamento(w http.ResponseWriter, r *http.
 					Numero:     caixaID,
 					Driver:     strings.TrimSpace(req.Driver),
 					Impressora: "caixa",
+					UUID:       req.UUID,
 				},
 			})
 		}
@@ -1193,6 +1208,7 @@ func (h *ImpressaoHandler) handleCaixaFechamento(w http.ResponseWriter, r *http.
 				Numero:     caixaID,
 				Driver:     strings.TrimSpace(req.Driver),
 				Impressora: "caixa",
+				UUID:       req.UUID,
 			},
 		})
 	}
@@ -1201,6 +1217,32 @@ func (h *ImpressaoHandler) handleCaixaFechamento(w http.ResponseWriter, r *http.
 		"status":      "ok",
 		"impresso_em": time.Now().Format(time.RFC3339),
 	})
+}
+
+// reenvioJaImpresso trata o reenvio do servidor Delphi: quando ele nao recebe a
+// resposta a tempo, grava o corpo no log_operacao e reenvia a cada novo registro
+// deste servico (a cada 30s), com o mesmo uuid. Se esse uuid ja saiu (ou esta
+// saindo), responde "ja_impresso" e devolve true. Sem uuid, imprime sempre.
+func (h *ImpressaoHandler) reenvioJaImpresso(w http.ResponseWriter, canal string, uuid string) bool {
+	if uuid == "" {
+		return false
+	}
+	if (h.history != nil && h.history.HasPrintedUUID(canal, uuid)) || h.jobStore.MarkUUID(canal+":"+uuid) {
+		h.logger.Printf("impressão: %s uuid=%s ja impressa, reenvio ignorado", canal, uuid)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"status": "ja_impresso",
+		})
+		return true
+	}
+	return false
+}
+
+// liberarReenvio desfaz a marca de reenvioJaImpresso quando a impressão falha,
+// para o próximo reenvio do mesmo uuid poder imprimir.
+func (h *ImpressaoHandler) liberarReenvio(canal string, uuid string) {
+	if uuid != "" {
+		h.jobStore.ForgetUUID(canal + ":" + uuid)
+	}
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {

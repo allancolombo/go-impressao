@@ -31,6 +31,7 @@ type Manager struct {
 	printers    map[string]PrinterConfig
 	logo        LogoConfig
 	conferencia ConferenciaConfig
+	cabecalho   CabecalhoConfig
 	empresa     EmpresaParametros
 	hasEmpresa  bool
 }
@@ -41,6 +42,7 @@ type fileConfig struct {
 	Printers    map[string]PrinterConfig `json:"printers,omitempty"`
 	Logo        LogoConfig               `json:"logo,omitempty"`
 	Conferencia ConferenciaConfig        `json:"conferencia,omitempty"`
+	Cabecalho   CabecalhoConfig          `json:"cabecalho"`
 }
 
 func NewManager(logger *log.Logger) *Manager {
@@ -109,6 +111,9 @@ type EmpresaParametros struct {
 	IE    FlexString `json:"ie"`
 	Nome  string     `json:"nome"`
 	Razao string     `json:"razao"`
+
+	// Layout do cabeçalho dos cupons (config local, não vem do servidor).
+	Cabecalho CabecalhoConfig `json:"-"`
 }
 
 func (m *Manager) Init(ctx context.Context) {
@@ -149,7 +154,9 @@ func (m *Manager) GetEmpresaParametros() (EmpresaParametros, bool) {
 	if !m.hasEmpresa {
 		return EmpresaParametros{}, false
 	}
-	return m.empresa, true
+	p := m.empresa
+	p.Cabecalho = NormalizeCabecalhoConfig(m.cabecalho)
+	return p, true
 }
 
 func (m *Manager) RefreshEmpresaParametros(ctx context.Context) (EmpresaParametros, bool) {
@@ -812,6 +819,7 @@ func (m *Manager) load() error {
 	m.printers = cfg.Printers
 	m.logo = cfg.Logo
 	m.conferencia = normalizeConferenciaConfig(cfg.Conferencia)
+	m.cabecalho = NormalizeCabecalhoConfig(cfg.Cabecalho)
 	if m.logo.Alinhamento == "" {
 		m.logo.Alinhamento = "center"
 	}
@@ -835,6 +843,7 @@ func (m *Manager) save() error {
 		Printers:    m.printers,
 		Logo:        m.logo,
 		Conferencia: normalizeConferenciaConfig(m.conferencia),
+		Cabecalho:   m.cabecalho,
 	}
 	m.mu.RUnlock()
 

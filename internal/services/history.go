@@ -197,6 +197,29 @@ func (s *HistoryStore) HasPrintedProdutoUUID(uuid string) bool {
 	return false
 }
 
+// HasPrintedUUID diz se já existe impressão com sucesso do canal com esse uuid
+// de envio (payload.uuid), mesmo de antes de reiniciar o serviço.
+func (s *HistoryStore) HasPrintedUUID(canal string, uuid string) bool {
+	u := strings.ToLower(strings.TrimSpace(uuid))
+	if u == "" {
+		return false
+	}
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	for i := len(s.records) - 1; i >= 0; i-- {
+		r := s.records[i]
+		if r.Status != StatusImpresso || effectiveCanal(r) != canal {
+			continue
+		}
+		if strings.ToLower(strings.TrimSpace(r.Payload.UUID)) == u {
+			return true
+		}
+	}
+	return false
+}
+
 func matchHistoryFilter(r HistoryRecord, f HistoryFilter) bool {
 	if f.From != nil && r.OccurredAt.Before(*f.From) {
 		return false

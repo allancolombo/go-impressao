@@ -39,6 +39,7 @@ func (h *ConfigHandler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/config/logo", h.handleLogo)
 	mux.HandleFunc("/config/tenants", h.handleTenants)
 	mux.HandleFunc("/config/tenant/select", h.handleTenantSelect)
+	h.registerCabecalho(mux)
 }
 
 func (h *ConfigHandler) handleStatus(w http.ResponseWriter, r *http.Request) {
@@ -645,6 +646,7 @@ func renderConfigHTML(baseURL string) string {
 </head>
 <body>
   <h1>Configuração</h1>
+  <p><a href="/config/cabecalho">Cabeçalho dos cupons (logo e informações da empresa)</a></p>
   <div class="card">
     <h2 style="margin:0 0 8px 0; font-size:16px">URL principal</h2>
     <div class="row">

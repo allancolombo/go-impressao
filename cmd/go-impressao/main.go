@@ -75,6 +75,8 @@ func main() {
 	impressaoHandler.Register(mux)
 	configHandler.Register(mux)
 	historicoHandler.Register(mux)
+	// Aviso ao garçom no PWA (Web Push)
+	handlers.NewPushHandler(logger).Register(mux)
 
 	handler := middleware.WithCORS(middleware.WithRequestLog(logger, mux))
 
