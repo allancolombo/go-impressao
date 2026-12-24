@@ -57,8 +57,9 @@ func (r *DocumentoRequest) Normalize() {
 		if l.Tipo == "" {
 			l.Tipo = DocLinhaTexto
 		}
-		l.Texto = strings.TrimSpace(l.Texto)
-		l.Valor = strings.TrimSpace(l.Valor)
+		// O espaço do começo é o recuo dos itens: só limpa o fim.
+		l.Texto = strings.TrimRight(espacoComum(l.Texto), " \t\r\n")
+		l.Valor = strings.TrimSpace(espacoComum(l.Valor))
 	}
 	vias := r.Vias[:0]
 	for _, v := range r.Vias {
@@ -67,6 +68,12 @@ func (r *DocumentoRequest) Normalize() {
 		}
 	}
 	r.Vias = vias
+}
+
+// espacoComum troca o espaço não separável do navegador ("R$ 60,00"), que a
+// limpeza do texto apagaria.
+func espacoComum(s string) string {
+	return strings.NewReplacer("\u00a0", " ", "\u202f", " ").Replace(s)
 }
 
 func (r DocumentoRequest) Validate() error {

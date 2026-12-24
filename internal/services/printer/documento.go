@@ -19,6 +19,7 @@ type docLinhaImpressa struct {
 	texto   string
 	centro  bool
 	negrito bool
+	alto    bool // altura dupla: ocupa as mesmas colunas
 	// Linha de texto do cabeçalho da empresa: no ESC/POS dá lugar à imagem do
 	// layout configurado (marcador cabecalho), no texto puro sai normal.
 	doCabecalho bool
@@ -41,6 +42,11 @@ func documentoCols(maxWidthDots int, maxCols int) int {
 	return cols
 }
 
+// documentoRecuo é o espaço do começo da linha, como nos itens do fiado.
+func documentoRecuo(s string, cols int) string {
+	return strings.Repeat(" ", minInt(len(s)-len(strings.TrimLeft(s, " ")), cols/4))
+}
+
 // montarLinhasDocumento devolve uma lista de linhas por via.
 func montarLinhasDocumento(req models.DocumentoRequest, empresaCfg config.EmpresaParametros, printedAt time.Time, cols int) [][]docLinhaImpressa {
 	corpo := make([]docLinhaImpressa, 0, len(req.Linhas)*2+12)
@@ -48,13 +54,17 @@ func montarLinhasDocumento(req models.DocumentoRequest, empresaCfg config.Empres
 		corpo = append(corpo, docLinhaImpressa{texto: texto, centro: centro, negrito: negrito})
 	}
 	addWrap := func(texto string, centro, negrito bool) {
-		partes := wrapTextASCII(sanitizeTextASCII(texto), cols)
+		recuo := ""
+		if !centro {
+			recuo = documentoRecuo(texto, cols)
+		}
+		partes := wrapTextASCII(sanitizeTextASCII(texto), cols-len(recuo))
 		if len(partes) == 0 {
 			add("", false, false)
 			return
 		}
 		for _, l := range partes {
-			add(l, centro, negrito)
+			add(recuo+l, centro, negrito)
 		}
 	}
 
@@ -87,11 +97,18 @@ func montarLinhasDocumento(req models.DocumentoRequest, empresaCfg config.Empres
 			addWrap(l.Texto, false, true)
 		case models.DocLinhaValor, models.DocLinhaDestaque:
 			negrito := l.Tipo == models.DocLinhaDestaque
-			if len(texto)+len(valor)+1 > cols {
+			n := len(corpo)
+			recuo := documentoRecuo(l.Texto, cols)
+			if len(recuo)+len(texto)+len(valor)+1 > cols {
 				addWrap(l.Texto, false, negrito)
-				add(leftRightASCII("", valor, cols), false, negrito)
+				for _, v := range wrapTextASCII(valor, cols) {
+					add(leftRightASCII("", v, cols), false, negrito)
+				}
 			} else {
-				add(leftRightASCII(texto, valor, cols), false, negrito)
+				add(recuo+leftRightASCII(texto, valor, cols-len(recuo)), false, negrito)
+			}
+			for j := n; j < len(corpo); j++ {
+				corpo[j].alto = negrito
 			}
 		case models.DocLinhaCampo:
 			// Traço para escrever à mão e uma linha de folga embaixo
@@ -124,7 +141,13 @@ func montarLinhasDocumento(req models.DocumentoRequest, empresaCfg config.Empres
 	add("", false, false)
 	rodape := printedAt.Format("02/01/2006 15:04:05")
 	if op := sanitizeOneLineASCII(req.Operador); op != "" {
-		rodape = leftRightASCII("Operador: "+op, printedAt.Format("02/01/2006 15:04"), cols)
+		rodape = printedAt.Format("02/01/2006 15:04")
+		if quem := "Operador: " + op; len(quem)+len(rodape)+1 > cols {
+			// Bobina estreita: o nome fica na linha de cima, inteiro.
+			addWrap(quem, false, false)
+		} else {
+			rodape = leftRightASCII(quem, rodape, cols)
+		}
 	}
 	add(rodape, false, false)
 
@@ -176,12 +199,18 @@ func buildEscPOSDocumento(vias [][]docLinhaImpressa, hasMargins bool, margins co
 			if l.negrito {
 				buf = append(buf, 0x1B, 0x45, 0x01)
 			}
+			if l.alto {
+				buf = append(buf, 0x1D, 0x21, 0x01)
+			}
 			texto := l.texto
 			if l.centro {
 				texto = centerASCII(texto, cols)
 			}
 			buf = append(buf, encodeCP850(texto)...)
 			buf = append(buf, '\n')
+			if l.alto {
+				buf = append(buf, 0x1D, 0x21, 0x00)
+			}
 			if l.negrito {
 				buf = append(buf, 0x1B, 0x45, 0x00)
 			}

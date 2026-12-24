@@ -30,6 +30,7 @@ type ImpressaoHandler struct {
 
 	conferenciaCooldownMu sync.Mutex
 	conferenciaCooldown   map[string]time.Time
+
 }
 
 func kitchenCols(cfg *config.Manager, printerName string, modelo string) int {

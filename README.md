@@ -188,6 +188,58 @@ Comandinha impressa ao cadastrar o garçom (via servidor Delphi, `POST /v2/funci
 
 Resposta: `{ "status": "ok", "impresso_em": "..." }`. O histórico (canal `acesso_garcom`) não guarda a senha nem o link de login.
 
+## Documento avulso (POST /impressao/documento)
+
+Cupom montado pela tela, linha a linha (via servidor Delphi, `POST /v2/impressao/documento`), como o canhoto da comissão. Sai uma vez por via, cada uma com corte próprio, e no rodapé vão o nome da via, o operador e a data/hora.
+
+```json
+{
+  "driver": "CAIXA (Windows)",
+  "modelo": "80mm",
+  "imprimir_agora": true,
+  "uuid": "5b0f6a52-6a0e-4b57-9d0c-1f2f3c0c9a11",
+  "operador": "Carlos",
+  "titulo": "Comissão João",
+  "vias": ["VIA DA EMPRESA", "VIA DO FUNCIONÁRIO"],
+  "sem_cabecalho": false,
+  "linhas": [
+    { "tipo": "titulo", "texto": "COMISSÃO" },
+    { "tipo": "valor", "texto": "Vendas", "valor": "R$ 600,00" },
+    { "tipo": "destaque", "texto": "Total pago", "valor": "R$ 60,00" },
+    { "tipo": "assinatura", "texto": "João" }
+  ]
+}
+```
+
+| Campo | Obrigatório | Uso |
+|---|---|---|
+| `driver` | **sim** | Impressora do Windows |
+| `modelo` | não | `56mm`, `58mm` ou `80mm` (padrão) |
+| `linhas` | **sim** | Conteúdo, na ordem em que sai; no máximo 400 linhas |
+| `imprimir_agora` | não | Sem `true`, só valida e responde `{ "status": "pendente" }` |
+| `uuid` | não | Identifica o pedido de impressão, para não sair repetido |
+| `titulo` | **sim** | Identifica o documento no histórico; não é impresso |
+| `vias` | não | Nome de cada via, no máximo 5; vazio imprime uma via sem nome |
+| `operador` | não | Sai no rodapé |
+| `sem_cabecalho` | não | `true` tira os dados da empresa do topo |
+
+| `tipo` da linha | Impressão |
+|---|---|
+| `titulo` | Centralizado, em negrito |
+| `subtitulo` | Centralizado |
+| `texto` (padrão) | À esquerda; os espaços do começo viram recuo |
+| `negrito` | Como `texto`, em negrito |
+| `valor` | `texto` à esquerda e `valor` à direita |
+| `destaque` | Como `valor`, em negrito e altura dupla |
+| `campo` | `texto` e um traço para preencher à mão |
+| `separador` | Linha tracejada |
+| `branco` | Linha em branco |
+| `assinatura` | Espaço, traço e o `texto` centralizado embaixo |
+
+Resposta: `{ "status": "ok", "impresso_em": "..." }`. A impressão fica no histórico com canal `documento`.
+
+Repetir um `uuid` já impresso, ou que ainda está saindo, responde 200 com `"status": "ja_impresso"` e não imprime de novo, mesmo depois de reiniciar o serviço, enquanto a impressão estiver no histórico. Se a impressão falhar (500), o mesmo `uuid` pode ser enviado outra vez. Dados inválidos respondem 400 ou 422, com o motivo em `erro`.
+
 ## Layout (80mm)
 
 - Cabeçalho (tipo + número): tarja (reverse), negrito e preenchida até 48 colunas.
