@@ -30,6 +30,8 @@ type ImpressaoHandler struct {
 
 	conferenciaCooldownMu sync.Mutex
 	conferenciaCooldown   map[string]time.Time
+
+	documentos documentoUUIDs
 }
 
 func kitchenCols(cfg *config.Manager, printerName string, modelo string) int {
@@ -245,6 +247,7 @@ func (h *ImpressaoHandler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/impressao/sangria", h.handleSangria)
 	mux.HandleFunc("/impressao/cupons", h.handleCupons)
 	mux.HandleFunc("/impressao/acesso-garcom", h.handleAcessoGarcom)
+	mux.HandleFunc("/impressao/documento", h.handleDocumento)
 	mux.HandleFunc("/impressao/caixa/fechamento", h.handleCaixaFechamento)
 }
 
